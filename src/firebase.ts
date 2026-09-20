@@ -28,6 +28,25 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+// Guard against internal Firebase Auth assertion race conditions (e.g. pending promise in iframe popups)
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event?.reason;
+    const msg = typeof reason === 'string' ? reason : (reason?.message || '');
+    if (
+      msg.includes('Pending promise was never set') ||
+      msg.includes('INTERNAL ASSERTION FAILED')
+    ) {
+      // Prevent uncaught console error crashing devtools or alerting error boundaries
+      event.preventDefault();
+      console.warn('Handled benign Firebase Auth popup race condition:', msg);
+    }
+  });
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -175,12 +194,82 @@ export async function syncAdvanceToDb(advance: AdvanceRequest): Promise<void> {
   }
 }
 
+export async function deleteAdvanceFromDb(advanceId: string): Promise<void> {
+  const path = `${COLLECTIONS.ADVANCES}/${advanceId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.ADVANCES, advanceId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function syncMessageToDb(message: DirectMessage): Promise<void> {
   const path = `${COLLECTIONS.MESSAGES}/${message.id}`;
   try {
     await setDoc(doc(db, COLLECTIONS.MESSAGES, message.id), message, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMessageFromDb(messageId: string): Promise<void> {
+  const path = `${COLLECTIONS.MESSAGES}/${messageId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.MESSAGES, messageId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function purgeDemoDocumentsFromDb(
+  demoEmployeeIds: Set<string>,
+  demoAttendanceIds: Set<string>,
+  demoAdvanceIds: Set<string>,
+  demoMessageIds: Set<string>,
+  demoManagerIds?: Set<string>
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    let count = 0;
+
+    // Delete known demo employee docs
+    demoEmployeeIds.forEach((id) => {
+      batch.delete(doc(db, COLLECTIONS.EMPLOYEES, id));
+      count++;
+    });
+
+    // Delete known demo attendance docs
+    demoAttendanceIds.forEach((id) => {
+      batch.delete(doc(db, COLLECTIONS.ATTENDANCE, id));
+      count++;
+    });
+
+    // Delete known demo advance docs
+    demoAdvanceIds.forEach((id) => {
+      batch.delete(doc(db, COLLECTIONS.ADVANCES, id));
+      count++;
+    });
+
+    // Delete known demo message docs
+    demoMessageIds.forEach((id) => {
+      batch.delete(doc(db, COLLECTIONS.MESSAGES, id));
+      count++;
+    });
+
+    // Delete known demo manager docs
+    if (demoManagerIds) {
+      demoManagerIds.forEach((id) => {
+        batch.delete(doc(db, COLLECTIONS.MANAGERS, id));
+        count++;
+      });
+    }
+
+    if (count > 0) {
+      await batch.commit();
+      console.info(`Purged demo artifacts from Firestore (${count} targets). Ready to launch.`);
+    }
+  } catch (err) {
+    console.warn('Demo purge notice:', err);
   }
 }
 
@@ -211,9 +300,9 @@ export async function signInWithGooglePopup(): Promise<User | null> {
     return result.user;
   } catch (error: any) {
     const errorCode = error?.code || '';
-    const errorMessage = error?.message || '';
+    const errorMessage = error?.message || String(error || '');
 
-    // Gracefully handle standard user cancellation, popup closure, or provider dismissal
+    // Gracefully handle standard user cancellation, popup closure, provider dismissal, or iframe assertion timing artifacts
     if (
       errorCode === 'auth/popup-closed-by-user' ||
       errorCode === 'auth/user-cancelled' ||
@@ -221,13 +310,15 @@ export async function signInWithGooglePopup(): Promise<User | null> {
       errorCode === 'auth/popup-blocked' ||
       errorMessage.includes('user-cancelled') ||
       errorMessage.includes('popup-closed-by-user') ||
-      errorMessage.includes('IdP denied access')
+      errorMessage.includes('IdP denied access') ||
+      errorMessage.includes('Pending promise was never set') ||
+      errorMessage.includes('INTERNAL ASSERTION FAILED')
     ) {
-      console.info('Google Sign-In popup was closed or cancelled by user.');
+      console.info('Google Sign-In popup was closed, cancelled, or superseded:', errorMessage || errorCode);
       return null;
     }
 
-    console.warn('Google Sign-In could not be completed:', errorMessage || error);
+    console.warn('Google Sign-In notice:', errorMessage || error);
     return null;
   }
 }

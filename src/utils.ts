@@ -1,32 +1,19 @@
 import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager } from './types';
 
-// Default Manager Credentials
-export const MANAGER_ACCOUNT = {
-  id: 'mgr-1',
-  name: 'Operations Manager',
-  email: 'manager@chronospay.com',
-  password: 'password123',
-  role: 'manager' as const,
-};
-
-export const DEFAULT_MANAGERS: AssignedManager[] = [
-  {
-    id: 'mgr-default-1',
-    email: 'manager@chronospay.com',
-    name: 'Operations Manager',
-    assignedAt: '2026-01-01T00:00:00.000Z',
-    assignedBy: 'boss@chronospay.com',
-  },
-];
-
-// Default Boss / Executive Credentials
-export const BOSS_ACCOUNT = {
-  id: 'boss-1',
-  name: 'Arthur Sterling (CEO)',
-  email: 'boss@chronospay.com',
-  password: 'password123',
+// Official Executive Primary Configuration (No Demo Accounts)
+export const DEFAULT_EXECUTIVE_ACCOUNT = {
+  id: 'exec-primary',
+  name: 'Executive Director',
+  email: 'proyocollection@gmail.com',
   role: 'boss' as const,
 };
+
+// No default demo managers - live launch requires executive delegation
+export const DEFAULT_MANAGERS: AssignedManager[] = [];
+
+// Known Demo IDs & Emails for automatic purging
+export const DEMO_MANAGER_IDS = new Set(['mgr-1', 'mgr-default-1', 'boss-1']);
+export const DEMO_MANAGER_EMAILS = new Set(['manager@chronospay.com', 'boss@chronospay.com']);
 
 // Play realistic high-fidelity bell chime using Web Audio API
 export function playNotificationChime() {

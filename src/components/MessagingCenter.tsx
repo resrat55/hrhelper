@@ -443,7 +443,7 @@ export default function MessagingCenter({
                 >
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
-                      {emp.name} ({emp.email || `${emp.name.toLowerCase().replace(/\s+/g, '')}@chronospay.com`})
+                      {emp.name} ({emp.email || `${emp.name.toLowerCase().replace(/\s+/g, '')}@company.com`})
                     </option>
                   ))}
                 </select>

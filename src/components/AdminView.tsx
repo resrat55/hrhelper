@@ -27,6 +27,8 @@ import {
   ShieldCheck,
   UserX,
   AtSign,
+  UserCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager } from '../types';
 import {
@@ -744,7 +746,7 @@ export default function AdminView({
                           <input
                             type="email"
                             id="new-employee-email-input"
-                            placeholder="e.g. robert@chronospay.com"
+                            placeholder="e.g. robert@company.com"
                             className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
                             value={newEmpEmail}
                             onChange={(e) => setNewEmpEmail(e.target.value)}
@@ -882,7 +884,15 @@ export default function AdminView({
               </div>
 
               {/* Employee list */}
-              {filteredSummaries.length === 0 ? (
+              {activeEmployees.length === 0 ? (
+                <div className="text-center py-12 px-4 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                  <Users className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+                  <p className="text-slate-800 font-bold text-sm">Clean Launch Slate</p>
+                  <p className="text-slate-500 text-xs mt-1 max-w-sm mx-auto">
+                    All demo accounts have been removed. Register real staff members via the <strong className="text-slate-700">Register Staff</strong> portal, or click <strong className="text-slate-700">Add New Employee</strong> above.
+                  </p>
+                </div>
+              ) : filteredSummaries.length === 0 ? (
                 <div className="text-center py-12 text-slate-400 text-sm">
                   No employees matched your criteria.
                 </div>
@@ -918,7 +928,7 @@ export default function AdminView({
                           </div>
                           
                           <div className="text-[11px] text-slate-400 font-medium">
-                            {emp.email || `${(emp.name || 'staff').toLowerCase().replace(/\s+/g, '')}@chronospay.com`}
+                            {emp.email || `${(emp.name || 'staff').toLowerCase().replace(/\s+/g, '')}@company.com`}
                           </div>
                           
                           <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-1 font-medium">
@@ -1482,6 +1492,14 @@ export default function AdminView({
                   )}
                 </div>
               </div>
+            ) : activeEmployees.length === 0 ? (
+              <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-500 text-sm space-y-2">
+                <ShieldCheck className="w-8 h-8 text-indigo-500 mx-auto" />
+                <p className="font-bold text-slate-800">Ready for Live Team Onboarding</p>
+                <p className="text-xs text-slate-400 max-w-xs mx-auto">
+                  New personnel will appear here once registered or added. You can configure shifts, hourly rates, and customized days off.
+                </p>
+              </div>
             ) : (
               <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-400 text-sm">
                 Select an employee to review details.
@@ -2006,9 +2024,9 @@ export default function AdminView({
         <div className="space-y-6" id="admin-communications-tab-content">
           <MessagingCenter
             currentUser={currentUser || {
-              id: isBossView ? 'boss-1' : 'mgr-1',
-              name: isBossView ? 'Arthur Sterling (CEO)' : 'Operations Manager',
-              email: isBossView ? 'boss@chronospay.com' : 'manager@chronospay.com',
+              id: isBossView ? 'exec-primary' : 'mgr-user',
+              name: isBossView ? 'Executive Director' : 'Operations Manager',
+              email: isBossView ? 'proyocollection@gmail.com' : 'manager@company.com',
               role: isBossView ? 'boss' : 'manager',
             }}
             messages={messages}
@@ -2017,6 +2035,265 @@ export default function AdminView({
             employees={employees}
             initialTargetEmployeeId={targetCommsEmployeeId}
           />
+        </div>
+      )}
+
+      {/* Tab 6: Operations Managers Delegation (Boss Only) */}
+      {isBossView && activeSubTab === 'managers' && (
+        <div className="space-y-6" id="admin-managers-management-tab">
+          {/* Header Banner */}
+          <div className="bg-gradient-to-r from-amber-900 to-slate-900 text-white p-6 rounded-2xl shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full text-[10px] font-extrabold uppercase tracking-wider">
+                    Executive Authority Only
+                  </span>
+                  <span className="text-slate-400 text-xs">• Chief Executive Officer</span>
+                </div>
+                <h3 className="text-xl font-black text-white tracking-tight flex items-center gap-2.5">
+                  <ShieldCheck className="w-6 h-6 text-amber-400" />
+                  Operations Managers Appointment & Removal
+                </h3>
+                <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                  Only the Executive Boss has the authority to appoint and remove Operations Managers by email address.
+                  Appointed managers can log in with their assigned email to audit staff attendance, approve advance requests, manage shifts, and communicate with employees.
+                </p>
+              </div>
+
+              <div className="bg-white/10 backdrop-blur-xs px-4 py-3 rounded-xl border border-white/10 text-center sm:text-right shrink-0">
+                <span className="text-[11px] text-slate-300 font-semibold block">Active Managers</span>
+                <span className="text-2xl font-black text-amber-300 font-mono">{managers.length}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Manager Addition Form Card */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
+            <div className="flex items-center gap-2 mb-4 pb-3 border-b border-slate-100">
+              <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold">
+                <UserCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="font-extrabold text-slate-900 text-sm">Appoint New Operations Manager</h4>
+                <p className="text-xs text-slate-500">Authorize an email address with Manager-level administrative privileges.</p>
+              </div>
+            </div>
+
+            {assignSuccessMsg && (
+              <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{assignSuccessMsg}</span>
+              </div>
+            )}
+
+            {assignErrorMsg && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{assignErrorMsg}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setAssignErrorMsg('');
+                setAssignSuccessMsg('');
+
+                const trimmedEmail = assignManagerEmail.trim().toLowerCase();
+                const trimmedName = assignManagerName.trim();
+
+                if (!trimmedEmail) {
+                  setAssignErrorMsg('Please enter a valid manager email address.');
+                  return;
+                }
+                if (!trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
+                  setAssignErrorMsg('Please enter a valid format for email address.');
+                  return;
+                }
+                if (trimmedEmail === (currentUser?.email || 'proyocollection@gmail.com').toLowerCase()) {
+                  setAssignErrorMsg('The Executive Director is already an administrator and cannot be added as manager.');
+                  return;
+                }
+                if (managers.some((m) => m.email.toLowerCase() === trimmedEmail)) {
+                  setAssignErrorMsg(`Manager with email "${trimmedEmail}" is already appointed.`);
+                  return;
+                }
+
+                if (onAssignManager) {
+                  onAssignManager(trimmedEmail, trimmedName || undefined);
+                  setAssignSuccessMsg(`Successfully appointed ${trimmedName || trimmedEmail} as Operations Manager.`);
+                  setAssignManagerEmail('');
+                  setAssignManagerName('');
+                  setTimeout(() => setAssignSuccessMsg(''), 4000);
+                }
+              }}
+              className="grid grid-cols-1 md:grid-cols-12 gap-3.5"
+            >
+              <div className="md:col-span-5">
+                <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Manager Email Address <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <AtSign className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                  <input
+                    type="email"
+                    required
+                    value={assignManagerEmail}
+                    onChange={(e) => setAssignManagerEmail(e.target.value)}
+                    placeholder="e.g. ops.lead@company.com"
+                    className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                  />
+                </div>
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Full Name / Title <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={assignManagerName}
+                  onChange={(e) => setAssignManagerName(e.target.value)}
+                  placeholder="e.g. Samantha Vance (Floor Lead)"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                />
+              </div>
+
+              <div className="md:col-span-3 flex items-end">
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm hover:shadow transition cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Appoint Manager</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Current Appointed Managers Table */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
+              <div>
+                <h4 className="font-extrabold text-slate-900 text-sm">Appointed Operations Managers</h4>
+                <p className="text-xs text-slate-500">
+                  Authorized managerial accounts with full staff administration, approvals, and messaging permissions.
+                </p>
+              </div>
+              <span className="text-xs font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-lg self-start sm:self-auto">
+                {managers.length} Authorized {managers.length === 1 ? 'Manager' : 'Managers'}
+              </span>
+            </div>
+
+            {managers.length === 0 ? (
+              <div className="p-12 text-center">
+                <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                  <UserX className="w-6 h-6" />
+                </div>
+                <h5 className="font-bold text-slate-800 text-sm">No Operations Managers Appointed</h5>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  Use the appointment form above to delegate managerial responsibilities to a trusted team member.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
+                      <th className="py-3 px-4">Manager Profile</th>
+                      <th className="py-3 px-4">Email Address</th>
+                      <th className="py-3 px-4">Appointed At</th>
+                      <th className="py-3 px-4">Authorized By</th>
+                      <th className="py-3 px-4 text-center">Status</th>
+                      <th className="py-3 px-4 text-right">Executive Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium">
+                    {managers.map((mgr) => (
+                      <tr key={mgr.id} className="hover:bg-slate-50/60 transition">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-extrabold flex items-center justify-center text-xs shrink-0 border border-amber-200">
+                              {(mgr.name || mgr.email).charAt(0).toUpperCase()}
+                            </div>
+                            <div>
+                              <span className="font-bold text-slate-900 block">
+                                {mgr.name || 'Operations Manager'}
+                              </span>
+                              <span className="text-[10px] text-slate-400 font-mono">ID: {mgr.id}</span>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <span className="font-mono text-slate-700 bg-slate-100 px-2 py-1 rounded text-[11px] font-semibold">
+                            {mgr.email}
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 text-slate-600 text-[11px]">
+                          {mgr.assignedAt ? new Date(mgr.assignedAt).toLocaleDateString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric'
+                          }) : 'System Default'}
+                        </td>
+
+                        <td className="py-3.5 px-4 text-slate-600 text-[11px]">
+                          <span className="font-medium text-slate-700">{mgr.assignedBy || 'Executive Director'}</span>
+                        </td>
+
+                        <td className="py-3.5 px-4 text-center">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            Active Authority
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 text-right">
+                          {managerToRemoveId === mgr.id ? (
+                            <div className="inline-flex items-center gap-1.5 bg-rose-50 px-2.5 py-1 rounded-xl border border-rose-200">
+                              <span className="font-bold text-rose-800 text-[11px]">Confirm Revoke?</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onRemoveManager) {
+                                    onRemoveManager(mgr.id);
+                                    setManagerToRemoveId('');
+                                  }
+                                }}
+                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-lg text-[10px] transition cursor-pointer"
+                              >
+                                Yes, Remove
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setManagerToRemoveId('')}
+                                className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-lg text-[10px] transition cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setManagerToRemoveId(mgr.id)}
+                              className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ml-auto cursor-pointer"
+                              title="Revoke manager access"
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>Remove Manager</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

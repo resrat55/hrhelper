@@ -348,7 +348,7 @@ export default function EmployeeView({
               <span>Once approved, your full dashboard and logging abilities unlock automatically.</span>
             </div>
           </div>
-          <p className="text-[11px] text-slate-400 italic">You can sign out and log in as the Manager (manager@chronospay.com) to review and approve this account.</p>
+          <p className="text-[11px] text-slate-400 italic">An operations manager will review and onboard this account shortly.</p>
         </div>
       ) : (
         <>
@@ -1128,7 +1128,7 @@ export default function EmployeeView({
                   currentUser || {
                     id: employee.id,
                     name: employee.name,
-                    email: employee.email || `${employee.name.toLowerCase().replace(/\s+/g, '')}@chronospay.com`,
+                    email: employee.email || `${employee.name.toLowerCase().replace(/\s+/g, '')}@company.com`,
                     role: 'employee',
                     employeeId: employee.id,
                   }

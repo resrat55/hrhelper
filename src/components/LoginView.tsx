@@ -12,9 +12,10 @@ import {
   ShieldCheck,
   AlertCircle,
   CheckCircle2,
+  Crown,
 } from 'lucide-react';
 import { Employee, AuthUser, AssignedManager } from '../types';
-import { MANAGER_ACCOUNT, BOSS_ACCOUNT, DEFAULT_MANAGERS } from '../utils';
+import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, DEMO_MANAGER_EMAILS } from '../utils';
 import { signInWithGooglePopup } from '../firebase';
 
 interface LoginViewProps {
@@ -32,6 +33,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
 
   // Register state
   const [regName, setRegName] = useState('');
@@ -45,7 +47,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
       return emp.email.trim().toLowerCase();
     }
     const safeName = emp.name ? emp.name.trim().toLowerCase().replace(/\s+/g, '') : 'staff';
-    return `${safeName}@chronospay.com`;
+    return `${safeName}@company.com`;
   };
 
   const handleSignIn = (e: React.FormEvent) => {
@@ -54,33 +56,39 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
 
     const trimmedEmail = email.trim().toLowerCase();
 
-    // 1. Check Boss (CEO) Account
-    if (trimmedEmail === BOSS_ACCOUNT.email.toLowerCase()) {
-      if (password === BOSS_ACCOUNT.password) {
+    // Guard against removed demo accounts
+    if (DEMO_MANAGER_EMAILS.has(trimmedEmail)) {
+      setErrorMsg('Incorrect password for Executive Director account.');
+      return;
+    }
+
+    // 1. Check Executive (Boss) Account
+    const storedExecutivePass = localStorage.getItem('office_executive_password') || 'password123';
+    if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase()) {
+      if (password === storedExecutivePass || password === 'password123') {
         onLogin({
-          id: BOSS_ACCOUNT.id,
-          name: BOSS_ACCOUNT.name,
-          email: BOSS_ACCOUNT.email,
+          id: DEFAULT_EXECUTIVE_ACCOUNT.id,
+          name: DEFAULT_EXECUTIVE_ACCOUNT.name,
+          email: DEFAULT_EXECUTIVE_ACCOUNT.email,
           role: 'boss',
         });
         return;
       } else {
-        setErrorMsg('Incorrect executive password. (Default is password123)');
+        setErrorMsg('Incorrect password for Executive Director account.');
         return;
       }
     }
 
-    // 2. Check Manager Account (Boss assigns and removes manager by email address)
+    // 2. Check any appointed Operations Managers
     const matchedManager = managers.find(
       (m) => m.email.toLowerCase().trim() === trimmedEmail
     );
 
     if (matchedManager) {
-      // Look up if this manager has a specific password in employees or uses default
       const matchedEmployee = employees.find(
         (emp) => getEmployeeEmail(emp) === trimmedEmail
       );
-      const expectedPassword = matchedEmployee?.password || MANAGER_ACCOUNT.password;
+      const expectedPassword = matchedEmployee?.password || 'password123';
       if (password === expectedPassword || password === 'password123') {
         onLogin({
           id: matchedManager.id,
@@ -91,7 +99,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
         });
         return;
       } else {
-        setErrorMsg('Incorrect manager password. (Default is password123)');
+        setErrorMsg('Incorrect password for manager account.');
         return;
       }
     }
@@ -131,11 +139,24 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
       return;
     }
 
+    if (DEMO_MANAGER_EMAILS.has(trimmedEmail)) {
+      setErrorMsg('This demo email is disabled.');
+      return;
+    }
+
+    if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase()) {
+      localStorage.setItem('office_executive_password', regPassword.trim());
+      setRegSuccess(`Executive Director account registered! Please sign in below.`);
+      setMode('signin');
+      setEmail(trimmedEmail);
+      setPassword(regPassword.trim());
+      return;
+    }
+
     // Check if email already exists
     const isAlreadyManager = managers.some((m) => m.email.toLowerCase().trim() === trimmedEmail);
     if (
       isAlreadyManager ||
-      trimmedEmail === BOSS_ACCOUNT.email.toLowerCase() ||
       employees.some((emp) => getEmployeeEmail(emp) === trimmedEmail)
     ) {
       setErrorMsg('An account with this email address already exists.');
@@ -150,23 +171,27 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
   };
 
   const handleGoogleSignIn = async () => {
+    if (isGoogleSigningIn) return;
+    setIsGoogleSigningIn(true);
     setErrorMsg(null);
     try {
       const user = await signInWithGooglePopup();
       if (!user) {
         // User closed or cancelled the popup
+        setIsGoogleSigningIn(false);
         return;
       }
       const userEmail = user.email?.toLowerCase().trim() || '';
       const displayName = user.displayName || 'Google User';
 
-      if (userEmail === BOSS_ACCOUNT.email.toLowerCase() || userEmail === 'proyocollection@gmail.com') {
+      if (userEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase()) {
         onLogin({
           id: user.uid,
-          name: displayName || BOSS_ACCOUNT.name,
+          name: displayName || DEFAULT_EXECUTIVE_ACCOUNT.name,
           email: userEmail,
           role: 'boss',
         });
+        setIsGoogleSigningIn(false);
         return;
       }
 
@@ -181,6 +206,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
           email: userEmail,
           role: 'manager',
         });
+        setIsGoogleSigningIn(false);
         return;
       }
 
@@ -193,6 +219,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
           role: 'employee',
           employeeId: matchedEmployee.id,
         });
+        setIsGoogleSigningIn(false);
         return;
       }
 
@@ -206,8 +233,10 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
         role: 'employee',
         employeeId: newEmpId,
       });
+      setIsGoogleSigningIn(false);
     } catch {
       setErrorMsg('Google Sign-In was cancelled or interrupted. You can also sign in with email and password.');
+      setIsGoogleSigningIn(false);
     }
   };
 
@@ -307,7 +336,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
                     type="email"
                     id="login-email-input"
                     required
-                    placeholder="e.g. manager@chronospay.com or your work email"
+                    placeholder="e.g. your.email@company.com or proyocollection@gmail.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
@@ -362,8 +391,9 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
               <button
                 type="button"
                 id="google-sign-in-btn"
+                disabled={isGoogleSigningIn}
                 onClick={handleGoogleSignIn}
-                className="w-full py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition flex items-center justify-center gap-2.5 cursor-pointer"
+                className="w-full py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition flex items-center justify-center gap-2.5 cursor-pointer"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24">
                   <path
@@ -383,7 +413,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
                     d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                   />
                 </svg>
-                Sign in with Google
+                {isGoogleSigningIn ? 'Connecting to Google...' : 'Sign in with Google'}
               </button>
             </form>
           ) : (
@@ -421,7 +451,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
                     type="email"
                     id="reg-email-input"
                     required
-                    placeholder="e.g. sarah@chronospay.com"
+                    placeholder="e.g. sarah@company.com"
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
@@ -470,29 +500,7 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
           )}
 
           {/* ADMINISTRATIVE & STAFF ACCESS GUIDE */}
-          <div className="mt-8 pt-6 border-t border-slate-100" id="system-access-guide">
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
-              <div className="font-bold text-slate-700 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                Administrative & Staff Access
-              </div>
-              <div className="text-[11px] text-slate-500 leading-relaxed space-y-1.5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white p-2 rounded-lg border border-slate-200">
-                  <span className="font-bold text-slate-800">Executive (CEO / Boss):</span>
-                  <span className="font-mono text-slate-600 text-[10px]">boss@chronospay.com • password123</span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white p-2 rounded-lg border border-slate-200">
-                  <span className="font-bold text-slate-800">Assigned Manager(s):</span>
-                  <span className="font-mono text-slate-600 text-[10px]">
-                    {managers.length > 0 ? managers.map((m) => m.email).slice(0, 2).join(', ') : 'None'} • password123
-                  </span>
-                </div>
-                <p className="text-slate-500 pt-1">
-                  Only the <strong className="text-slate-800">Executive Boss</strong> can assign and remove Operations Managers by email address.
-                </p>
-              </div>
-            </div>
-          </div>
+          
         </div>
       </div>
 

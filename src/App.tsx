@@ -5,16 +5,19 @@ import {
   LogOut,
   Crown,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
   INITIAL_ADVANCES,
   INITIAL_DIRECT_MESSAGES,
+  DEFAULT_MANAGERS,
   DEMO_EMPLOYEE_IDS,
   DEMO_ATTENDANCE_IDS,
   DEMO_ADVANCE_IDS,
   DEMO_MESSAGE_IDS,
+  DEMO_MANAGER_IDS,
+  DEMO_MANAGER_EMAILS,
   detectShiftType,
   calculateHoursWorked,
   ensureEmployeeNotifications,
@@ -30,8 +33,11 @@ import {
   deleteAttendanceFromDb,
   syncAdvanceToDb,
   syncMessageToDb,
+  syncManagerToDb,
+  deleteManagerFromDb,
   clearAllDbData,
   logOutFirebase,
+  purgeDemoDocumentsFromDb,
 } from './firebase';
 
 export default function App() {
@@ -62,7 +68,7 @@ export default function App() {
       const nonDemo = parsed.filter((emp) => !DEMO_EMPLOYEE_IDS.has(emp.id));
       return nonDemo.map((emp) => {
         const name = emp.name || 'Staff Member';
-        const defaultEmail = emp.email || `${name.toLowerCase().replace(/\s+/g, '')}@chronospay.com`;
+        const defaultEmail = emp.email || `${name.toLowerCase().replace(/\s+/g, '')}@company.com`;
         const defaultPassword = emp.password || 'password123';
         return {
           ...emp,
@@ -147,6 +153,24 @@ export default function App() {
     return INITIAL_DIRECT_MESSAGES;
   });
 
+  // Assigned Operations Managers (Boss only can add or remove)
+  const [managers, setManagers] = useState<AssignedManager[]>(() => {
+    const saved = localStorage.getItem('office_managers');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(
+            (m) => !DEMO_MANAGER_IDS.has(m.id) && !DEMO_MANAGER_EMAILS.has(m.email?.toLowerCase())
+          );
+        }
+      } catch {
+        return DEFAULT_MANAGERS;
+      }
+    }
+    return DEFAULT_MANAGERS;
+  });
+
   // Selected Simulated Employee ID for the Employee Workspace
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(() => {
     const saved = localStorage.getItem('office_selected_emp');
@@ -156,8 +180,60 @@ export default function App() {
 
   const [isDbLive, setIsDbLive] = useState(true);
 
-  // Real-time Firestore synchronization
+  // Real-time Firestore synchronization & Launch demo purge
   useEffect(() => {
+    // Proactively purge any residual demo documents from Firestore so the database is clean for launch
+    purgeDemoDocumentsFromDb(
+      DEMO_EMPLOYEE_IDS,
+      DEMO_ATTENDANCE_IDS,
+      DEMO_ADVANCE_IDS,
+      DEMO_MESSAGE_IDS,
+      DEMO_MANAGER_IDS
+    ).catch(() => {});
+
+    // Clean any lingering demo IDs from localStorage
+    try {
+      ['office_employees', 'office_attendance', 'office_advances', 'office_messages', 'office_managers'].forEach((key) => {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const cleaned = parsed.filter((item: any) => {
+                if (!item) return false;
+                if (
+                  DEMO_EMPLOYEE_IDS.has(item.id) ||
+                  DEMO_ATTENDANCE_IDS.has(item.id) ||
+                  DEMO_ADVANCE_IDS.has(item.id) ||
+                  DEMO_MESSAGE_IDS.has(item.id) ||
+                  DEMO_MANAGER_IDS.has(item.id) ||
+                  (item.email && DEMO_MANAGER_EMAILS.has(item.email.toLowerCase()))
+                ) return false;
+                if (item.employeeId && DEMO_EMPLOYEE_IDS.has(item.employeeId)) return false;
+                if (item.senderId && DEMO_EMPLOYEE_IDS.has(item.senderId)) return false;
+                return true;
+              });
+              localStorage.setItem(key, JSON.stringify(cleaned));
+            }
+          } catch {}
+        }
+      });
+      const currentSelectedEmp = localStorage.getItem('office_selected_emp');
+      if (currentSelectedEmp && DEMO_EMPLOYEE_IDS.has(currentSelectedEmp)) {
+        localStorage.removeItem('office_selected_emp');
+      }
+      const rawAuth = localStorage.getItem('office_auth_user');
+      if (rawAuth) {
+        try {
+          const parsed = JSON.parse(rawAuth);
+          if (parsed && DEMO_MANAGER_EMAILS.has(parsed.email?.toLowerCase())) {
+            localStorage.removeItem('office_auth_user');
+            setAuthUser(null);
+          }
+        } catch {}
+      }
+    } catch {}
+
     const unsubscribe = subscribeToFirestore(
       (firestoreEmployees) => {
         setIsDbLive(true);
@@ -192,6 +268,15 @@ export default function App() {
       },
       (err) => {
         console.warn('Firestore subscription status:', err);
+      },
+      (firestoreManagers) => {
+        setIsDbLive(true);
+        if (firestoreManagers) {
+          const nonDemo = firestoreManagers.filter(
+            (m) => !DEMO_MANAGER_IDS.has(m.id) && !DEMO_MANAGER_EMAILS.has(m.email?.toLowerCase())
+          );
+          setManagers(nonDemo);
+        }
       }
     );
 
@@ -227,6 +312,10 @@ export default function App() {
   }, [messages]);
 
   useEffect(() => {
+    localStorage.setItem('office_managers', JSON.stringify(managers));
+  }, [managers]);
+
+  useEffect(() => {
     localStorage.setItem('office_selected_emp', selectedEmployeeId);
   }, [selectedEmployeeId]);
 
@@ -257,7 +346,7 @@ export default function App() {
     dutyEndTime: string = '18:00'
   ) => {
     const safeName = name?.trim() || 'Staff Member';
-    const defaultEmail = email || `${safeName.toLowerCase().replace(/\s+/g, '')}@chronospay.com`;
+    const defaultEmail = email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`;
     const defaultPassword = password || 'password123';
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
@@ -291,7 +380,7 @@ export default function App() {
     employeeType: 'part-time' | 'full-time' = 'part-time'
   ) => {
     const safeName = name?.trim() || 'Staff Member';
-    const defaultEmail = email || `${safeName.toLowerCase().replace(/\s+/g, '')}@chronospay.com`;
+    const defaultEmail = email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`;
     const defaultPassword = password || 'password123';
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
@@ -707,7 +796,38 @@ export default function App() {
     });
   };
 
-  // 14. Reset to Defaults (Clean Slate)
+  // 14. Manager Assignment & Revocation: Boss ONLY
+  const handleAssignManager = (email: string, name?: string) => {
+    if (authUser?.role !== 'boss') {
+      console.warn('Unauthorized: Only the executive boss can appoint operations managers.');
+      return;
+    }
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail) return;
+    if (managers.some((m) => m.email.toLowerCase().trim() === trimmedEmail)) return;
+
+    const newManager: AssignedManager = {
+      id: `mgr-${Date.now()}`,
+      email: trimmedEmail,
+      name: name?.trim() || 'Operations Manager',
+      assignedAt: new Date().toISOString(),
+      assignedBy: authUser?.email || 'Executive Director',
+    };
+
+    setManagers((prev) => [...prev, newManager]);
+    syncManagerToDb(newManager).catch(console.error);
+  };
+
+  const handleRemoveManager = (managerId: string) => {
+    if (authUser?.role !== 'boss') {
+      console.warn('Unauthorized: Only the executive boss can remove operations managers.');
+      return;
+    }
+    setManagers((prev) => prev.filter((m) => m.id !== managerId));
+    deleteManagerFromDb(managerId).catch(console.error);
+  };
+
+  // 15. Reset to Defaults (Clean Slate)
   const handleResetToDefaults = () => {
     if (confirm('Clear all attendance, advances, and employee records? Your database will be reset to a clean slate.')) {
       setEmployees([]);
@@ -746,6 +866,7 @@ export default function App() {
     return (
       <LoginView
         employees={employees}
+        managers={managers}
         onLogin={handleLogin}
         onRegister={handleRegisterEmployee}
       />
@@ -929,6 +1050,9 @@ export default function App() {
                 isBossView={authUser.role === 'boss'}
                 currentUser={authUser}
                 messages={messages}
+                managers={managers}
+                onAssignManager={handleAssignManager}
+                onRemoveManager={handleRemoveManager}
                 onSendMessage={handleSendMessage}
                 onMarkMessagesRead={handleMarkMessagesRead}
                 onAddEmployee={handleAddEmployee}
