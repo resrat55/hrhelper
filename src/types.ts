@@ -83,3 +83,35 @@ export interface AdvanceRequest {
   time?: string; // e.g. "10:45 AM"
   createdAt?: string; // ISO timestamp string e.g. "2026-07-12T10:45:00Z"
 }
+
+export interface BackendEmployeeSalarySummary {
+  employeeId: string;
+  employeeName: string;
+  totalHours: number;
+  dayHours: number;
+  nightHours: number;
+  dayPay: number;
+  nightPay: number;
+  nightBonusesTotal: number;
+  grossSalary: number;
+  regularPay: number;
+  overtimeHours: number;
+  overtimePay: number;
+  absenceDeductions: number;
+  lateDeductions: number;
+  totalDeductions: number;
+  approvedAdvances: number;
+  pendingAdvances: number;
+  netSalary: number;
+  shiftCount: number;
+  lateCount: number;
+  absenceCount: number;
+}
+
+export interface BackendOfficePayrollSummary {
+  totalEmployees: number;
+  totalGrossSalary: number;
+  totalAdvances: number;
+  totalNetPayable: number;
+  employeeSummaries: BackendEmployeeSalarySummary[];
+}

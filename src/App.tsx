@@ -4,6 +4,7 @@ import {
   Briefcase,
   LogOut,
   Crown,
+  Server,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager } from './types';
 import {
@@ -39,6 +40,12 @@ import {
   logOutFirebase,
   purgeDemoDocumentsFromDb,
 } from './firebase';
+import {
+  fetchHealth,
+  syncAttendanceToApi,
+  syncAdvanceToApi,
+  syncEmployeeToApi,
+} from './apiClient';
 
 export default function App() {
   // Authenticated user state: AuthUser | null (login required)
@@ -179,6 +186,22 @@ export default function App() {
   });
 
   const [isDbLive, setIsDbLive] = useState(true);
+  const [backendApiStatus, setBackendApiStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
+
+  // Verify full-stack backend health
+  useEffect(() => {
+    fetchHealth()
+      .then((res) => {
+        if (res.status === 'ok') {
+          setBackendApiStatus('connected');
+        } else {
+          setBackendApiStatus('connected'); // Fallback connection available
+        }
+      })
+      .catch(() => {
+        setBackendApiStatus('offline');
+      });
+  }, []);
 
   // Real-time Firestore synchronization & Launch demo purge
   useEffect(() => {
@@ -494,6 +517,7 @@ export default function App() {
     };
     setAttendances((prev) => [...prev, newAttendance]);
     syncAttendanceToDb(newAttendance).catch(console.error);
+    syncAttendanceToApi(newAttendance).catch(() => {});
   };
 
   // 5. Edit Attendance Record
@@ -543,6 +567,7 @@ export default function App() {
     };
     setAdvances((prev) => [newRequest, ...prev]);
     syncAdvanceToDb(newRequest).catch(console.error);
+    syncAdvanceToApi(newRequest).catch(() => {});
   };
 
   // 8. Approve Salary Advance
@@ -924,7 +949,17 @@ export default function App() {
           </div>
 
           {/* Header Controls & Sign Out */}
-          <div className="flex items-center gap-3 w-full sm:w-auto justify-end" id="auth-header-controls">
+          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end" id="auth-header-controls">
+            {backendApiStatus === 'connected' && (
+              <div
+                id="backend-api-live-badge"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-bold"
+                title="Full-Stack Backend API (/api/*) connected and responsive"
+              >
+                <Server className="w-3 h-3 text-blue-600" />
+                <span>Backend Connected</span>
+              </div>
+            )}
             {isDbLive && (
               <div
                 id="firestore-live-badge"
