@@ -1,0 +1,2024 @@
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  Users,
+  Trash2,
+  AlertTriangle,
+  Check,
+  X,
+  DollarSign,
+  Clock,
+  MessageSquare,
+  UserPlus,
+  Calendar,
+  Sliders,
+  ChevronRight,
+  TrendingDown,
+  Percent,
+  Search,
+  CalendarX,
+  CheckCircle2,
+  Lock,
+  Crown,
+  Send,
+  Mail,
+  LayoutList,
+  History,
+  ShieldCheck,
+  UserX,
+  AtSign,
+} from 'lucide-react';
+import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager } from '../types';
+import {
+  calculateEmployeeSalary,
+  calculateFullTimeShiftMetrics,
+  detectAutoAbsences,
+  formatCurrency,
+  formatAdvanceDateTime,
+  getAdvanceTimestamp,
+} from '../utils';
+import MessagingCenter from './MessagingCenter';
+
+interface AdminViewProps {
+  employees: Employee[];
+  attendances: Attendance[];
+  advances: AdvanceRequest[];
+  isBossView?: boolean;
+  currentUser?: AuthUser;
+  messages?: DirectMessage[];
+  onSendMessage?: (msg: {
+    senderId: string;
+    senderName: string;
+    senderRole: 'boss' | 'manager' | 'employee';
+    recipientRole: 'manager' | 'boss' | 'employee';
+    recipientId?: string;
+    subject: string;
+    content: string;
+    category: MessageCategory;
+  }) => void;
+  onMarkMessagesRead?: (role: 'boss' | 'manager' | 'employee', filterId?: string) => void;
+  onAddEmployee: (
+    name: string,
+    hourlyRate: number,
+    nightBonus: number,
+    daysOff?: string[],
+    employeeType?: 'part-time' | 'full-time',
+    fixedSalary?: number,
+    email?: string,
+    password?: string,
+    dutyStartTime?: string,
+    dutyEndTime?: string
+  ) => void;
+  onApproveEmployee: (
+    id: string,
+    hourlyRate: number,
+    nightBonus: number,
+    daysOff: string[],
+    welcomeMessage?: string,
+    employeeType?: 'part-time' | 'full-time',
+    fixedSalary?: number,
+    dutyStartTime?: string,
+    dutyEndTime?: string
+  ) => void;
+  onDeleteEmployee: (id: string) => void;
+  onUpdateRates: (
+    id: string,
+    hourlyRate: number,
+    nightBonus: number,
+    daysOff: string[],
+    employeeType?: 'part-time' | 'full-time',
+    fixedSalary?: number,
+    dutyStartTime?: string,
+    dutyEndTime?: string
+  ) => void;
+  onApproveAdvance: (id: string) => void;
+  onRejectAdvance: (id: string) => void;
+  onAddUnauthorizedAbsence: (employeeId: string, date: string) => void;
+  onRemoveUnauthorizedAbsence: (employeeId: string, date: string) => void;
+  onSendWarning: (employeeId: string, message: string) => void;
+  onClearWarning: (employeeId: string, index: number) => void;
+  onResetToDefaults: () => void;
+  onToggleLate?: (id: string) => void;
+  managers?: AssignedManager[];
+  onAssignManager?: (email: string, name?: string) => void;
+  onRemoveManager?: (managerId: string) => void;
+}
+
+export default function AdminView({
+  employees,
+  attendances,
+  advances,
+  isBossView = false,
+  currentUser,
+  messages = [],
+  managers = [],
+  onSendMessage,
+  onMarkMessagesRead,
+  onAddEmployee,
+  onApproveEmployee,
+  onDeleteEmployee,
+  onUpdateRates,
+  onApproveAdvance,
+  onRejectAdvance,
+  onAddUnauthorizedAbsence,
+  onRemoveUnauthorizedAbsence,
+  onSendWarning,
+  onClearWarning,
+  onResetToDefaults,
+  onToggleLate,
+  onAssignManager,
+  onRemoveManager,
+}: AdminViewProps) {
+  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers'>('employees');
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [targetCommsEmployeeId, setTargetCommsEmployeeId] = useState<string | undefined>(undefined);
+
+  // Manager Assignment State (Boss only)
+  const [assignManagerEmail, setAssignManagerEmail] = useState('');
+  const [assignManagerName, setAssignManagerName] = useState('');
+  const [assignSuccessMsg, setAssignSuccessMsg] = useState('');
+  const [assignErrorMsg, setAssignErrorMsg] = useState('');
+  const [managerToRemoveId, setManagerToRemoveId] = useState<string>('');
+
+  // Advance Requests Time-based sorting, filtering & view mode
+  const [advanceTimeSort, setAdvanceTimeSort] = useState<'newest' | 'oldest' | 'amount-high' | 'amount-low'>('newest');
+  const [advancePeriodFilter, setAdvancePeriodFilter] = useState<'all' | 'today' | 'recent'>('all');
+  const [advanceStatusFilter, setAdvanceStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [advanceViewMode, setAdvanceViewMode] = useState<'table' | 'timeline'>('table');
+  const [advanceSearchQuery, setAdvanceSearchQuery] = useState('');
+
+  const activeEmployees = employees.filter((e) => e.isApproved !== false);
+  const pendingEmployees = employees.filter((e) => e.isApproved === false);
+  const [selectedEmpId, setSelectedEmpId] = useState<string>('');
+
+  // Add Employee Form State
+  const [newEmpName, setNewEmpName] = useState('');
+  const [newEmpEmail, setNewEmpEmail] = useState('');
+  const [newEmpPassword, setNewEmpPassword] = useState('password123');
+  const [newEmpRate, setNewEmpRate] = useState('20');
+  const [newEmpBonus, setNewEmpBonus] = useState('50');
+  const [newEmpDaysOff, setNewEmpDaysOff] = useState<string[]>(['Saturday', 'Sunday']);
+  const [showAddEmployeeForm, setShowAddEmployeeForm] = useState(false);
+  const [newEmpType, setNewEmpType] = useState<'part-time' | 'full-time'>('part-time');
+  const [newEmpFixedSalary, setNewEmpFixedSalary] = useState('1500');
+  const [newEmpDutyStartTime, setNewEmpDutyStartTime] = useState('09:00');
+  const [newEmpDutyEndTime, setNewEmpDutyEndTime] = useState('18:00');
+
+  // Pending State
+  const [pendingEmpType, setPendingEmpType] = useState<'part-time' | 'full-time'>('part-time');
+  const [pendingEmpFixedSalary, setPendingEmpFixedSalary] = useState('1500');
+  const [selectedPendingId, setSelectedPendingId] = useState<string>('');
+  const [showApproveForm, setShowApproveForm] = useState(false);
+  const [pendingEmpRate, setPendingEmpRate] = useState('20');
+  const [pendingEmpBonus, setPendingEmpBonus] = useState('50');
+  const [pendingEmpDaysOff, setPendingEmpDaysOff] = useState<string[]>(['Saturday', 'Sunday']);
+  const [pendingEmpWelcome, setPendingEmpWelcome] = useState('');
+  const [pendingEmpDutyStartTime, setPendingEmpDutyStartTime] = useState('09:00');
+  const [pendingEmpDutyEndTime, setPendingEmpDutyEndTime] = useState('18:00');
+
+  // Override States
+  const [overrideEmpType, setOverrideEmpType] = useState<'part-time' | 'full-time'>('part-time');
+  const [overrideFixedSalary, setOverrideFixedSalary] = useState('1500');
+  const [overrideRate, setOverrideRate] = useState('');
+  const [overrideBonus, setOverrideBonus] = useState('');
+  const [overrideDaysOff, setOverrideDaysOff] = useState<string[]>([]);
+  const [overrideDutyStartTime, setOverrideDutyStartTime] = useState('09:00');
+  const [overrideDutyEndTime, setOverrideDutyEndTime] = useState('18:00');
+  const [promotionMessage, setPromotionMessage] = useState('');
+
+  // Delete Confirmations
+  const [empToDeleteId, setEmpToDeleteId] = useState<string>('');
+  const [pendingToDeleteId, setPendingToDeleteId] = useState<string>('');
+
+  // Warnings & Absences States
+  const [warningMessage, setWarningMessage] = useState('');
+  const [warningSuccess, setWarningSuccess] = useState('');
+  const [absenceDate, setAbsenceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [absenceError, setAbsenceError] = useState('');
+  const [absenceSuccess, setAbsenceSuccess] = useState('');
+
+  const focusedEmployee = activeEmployees.find((e) => e.id === selectedEmpId) || activeEmployees[0];
+
+  useEffect(() => {
+    if (focusedEmployee) {
+      setOverrideRate(focusedEmployee.hourlyRate.toString());
+      setOverrideBonus(focusedEmployee.nightBonus.toString());
+      setOverrideDaysOff(focusedEmployee.daysOff || ['Saturday', 'Sunday']);
+      setOverrideEmpType(focusedEmployee.employeeType || 'part-time');
+      setOverrideFixedSalary((focusedEmployee.fixedSalary || 1500).toString());
+      setOverrideDutyStartTime(focusedEmployee.dutyStartTime || '09:00');
+      setOverrideDutyEndTime(focusedEmployee.dutyEndTime || '18:00');
+      setWarningMessage('');
+      setWarningSuccess('');
+      setAbsenceError('');
+      setAbsenceSuccess('');
+    }
+  }, [selectedEmpId, focusedEmployee]);
+
+  useEffect(() => {
+    if (activeEmployees.length > 0) {
+      const exists = activeEmployees.some((e) => e.id === selectedEmpId);
+      if (!exists) {
+        setSelectedEmpId(activeEmployees[0].id);
+      }
+    } else {
+      setSelectedEmpId('');
+    }
+  }, [activeEmployees, selectedEmpId]);
+
+  // Office Overview KPIs
+  const totalEmployees = activeEmployees.length;
+  const totalShiftsLogged = attendances.length;
+  const employeesWorkingToday = activeEmployees.filter((emp) =>
+    attendances.some((att) => att.employeeId === emp.id && att.date === '2026-07-12')
+  );
+  const workingTodayCount = employeesWorkingToday.length;
+
+  let totalOfficeGross = 0;
+  let totalOfficeApprovedAdvances = 0;
+  let totalOfficeNetLiability = 0;
+
+  const employeeSummaries = activeEmployees.map((emp) => {
+    const summary = calculateEmployeeSalary(emp, attendances, advances);
+    totalOfficeGross += summary.grossSalary;
+    totalOfficeApprovedAdvances += summary.approvedAdvances;
+    totalOfficeNetLiability += summary.netSalary;
+    return {
+      employee: emp,
+      summary,
+    };
+  });
+
+  const filteredSummaries = employeeSummaries.filter((item) =>
+    (item?.employee?.name || '').toLowerCase().includes((employeeSearch || '').toLowerCase())
+  );
+
+  const pendingAdvances = advances.filter((a) => a.status === 'pending');
+  const pendingAdvancesCount = pendingAdvances.length;
+
+  // Sorted and filtered advances by time/date/status
+  const sortedAndFilteredAdvances = advances
+    .filter((adv) => {
+      if (advanceStatusFilter !== 'all' && adv.status !== advanceStatusFilter) return false;
+      if (advancePeriodFilter === 'today') {
+        const todayStr = '2026-07-12';
+        const realTodayStr = new Date().toISOString().split('T')[0];
+        if (adv.date !== todayStr && adv.date !== realTodayStr) return false;
+      } else if (advancePeriodFilter === 'recent') {
+        const threeDaysAgoReal = new Date(Date.now() - 3 * 86400000).toISOString().split('T')[0];
+        if (adv.date < '2026-07-10' && adv.date < threeDaysAgoReal) return false;
+      }
+      if (advanceSearchQuery.trim()) {
+        const emp = employees.find((e) => e.id === adv.employeeId);
+        const name = (emp?.name || '').toLowerCase();
+        const id = (adv.employeeId || '').toLowerCase();
+        const query = advanceSearchQuery.toLowerCase();
+        if (!name.includes(query) && !id.includes(query)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (advanceTimeSort === 'newest') {
+        return getAdvanceTimestamp(b) - getAdvanceTimestamp(a);
+      }
+      if (advanceTimeSort === 'oldest') {
+        return getAdvanceTimestamp(a) - getAdvanceTimestamp(b);
+      }
+      if (advanceTimeSort === 'amount-high') {
+        return b.amount - a.amount;
+      }
+      if (advanceTimeSort === 'amount-low') {
+        return a.amount - b.amount;
+      }
+      return 0;
+    });
+
+  const latestAdvance = [...advances].sort((a, b) => getAdvanceTimestamp(b) - getAdvanceTimestamp(a))[0];
+  const latestAdvanceEmp = latestAdvance ? employees.find((e) => e.id === latestAdvance.employeeId) : null;
+  const oldestPendingAdvance = [...pendingAdvances].sort((a, b) => getAdvanceTimestamp(a) - getAdvanceTimestamp(b))[0];
+
+  const autoAbsences = detectAutoAbsences(employees, attendances, '2026-07-12');
+  const autoAbsencesCount = autoAbsences.length;
+
+  const handleAddEmployeeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rate = parseFloat(newEmpRate);
+    const bonus = parseFloat(newEmpBonus);
+    const fixedSalary = parseFloat(newEmpFixedSalary);
+    if (newEmpName.trim() && !isNaN(rate) && !isNaN(bonus) && rate >= 0 && bonus >= 0) {
+      onAddEmployee(
+        newEmpName.trim(),
+        rate,
+        bonus,
+        newEmpDaysOff,
+        newEmpType,
+        newEmpType === 'full-time' ? fixedSalary : 0,
+        newEmpEmail.trim() || undefined,
+        newEmpPassword.trim() || undefined,
+        newEmpDutyStartTime,
+        newEmpDutyEndTime
+      );
+      setNewEmpName('');
+      setNewEmpEmail('');
+      setNewEmpPassword('password123');
+      setNewEmpRate('20');
+      setNewEmpBonus('50');
+      setNewEmpDaysOff(['Saturday', 'Sunday']);
+      setNewEmpType('part-time');
+      setNewEmpFixedSalary('1500');
+      setNewEmpDutyStartTime('09:00');
+      setNewEmpDutyEndTime('18:00');
+      setShowAddEmployeeForm(false);
+    }
+  };
+
+  const handleOverrideRatesSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!focusedEmployee) return;
+    const rate = parseFloat(overrideRate);
+    const bonus = parseFloat(overrideBonus);
+    const fixedSalary = parseFloat(overrideFixedSalary);
+    if (!isNaN(rate) && !isNaN(bonus) && rate >= 0 && bonus >= 0) {
+      onUpdateRates(
+        focusedEmployee.id,
+        rate,
+        bonus,
+        overrideDaysOff,
+        overrideEmpType,
+        overrideEmpType === 'full-time' ? fixedSalary : 0,
+        overrideDutyStartTime,
+        overrideDutyEndTime
+      );
+      if (promotionMessage.trim()) {
+        onSendWarning(focusedEmployee.id, promotionMessage.trim());
+        setPromotionMessage('');
+      }
+    }
+  };
+
+  const handleApproveEmployeeSubmit = (e: React.FormEvent, pendingId: string) => {
+    e.preventDefault();
+    const rate = parseFloat(pendingEmpRate);
+    const bonus = parseFloat(pendingEmpBonus);
+    const fixedSalary = parseFloat(pendingEmpFixedSalary);
+    if (pendingId && !isNaN(rate) && !isNaN(bonus) && rate >= 0 && bonus >= 0) {
+      onApproveEmployee(
+        pendingId,
+        rate,
+        bonus,
+        pendingEmpDaysOff,
+        pendingEmpWelcome.trim() || undefined,
+        pendingEmpType,
+        pendingEmpType === 'full-time' ? fixedSalary : 0,
+        pendingEmpDutyStartTime,
+        pendingEmpDutyEndTime
+      );
+      setPendingEmpRate('20');
+      setPendingEmpBonus('50');
+      setPendingEmpDaysOff(['Saturday', 'Sunday']);
+      setPendingEmpWelcome('');
+      setPendingEmpType('part-time');
+      setPendingEmpFixedSalary('1500');
+      setPendingEmpDutyStartTime('09:00');
+      setPendingEmpDutyEndTime('18:00');
+      setShowApproveForm(false);
+    }
+  };
+
+  const handleSendWarningSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!focusedEmployee || !warningMessage.trim()) return;
+    onSendWarning(focusedEmployee.id, warningMessage.trim());
+    setWarningMessage('');
+    setWarningSuccess('Notification sent to employee!');
+    setTimeout(() => setWarningSuccess(''), 3000);
+  };
+
+  const handleMarkAbsenceSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!focusedEmployee || !absenceDate) return;
+    const hasAttendance = attendances.some(
+      (a) => a.employeeId === focusedEmployee.id && a.date === absenceDate
+    );
+    if (hasAttendance) {
+      setAbsenceError(`Cannot mark absence. Employee has a logged shift on ${absenceDate}.`);
+      setAbsenceSuccess('');
+      return;
+    }
+    if (focusedEmployee.unauthorizedAbsences.includes(absenceDate)) {
+      setAbsenceError(`Already marked as unauthorized absence for ${absenceDate}.`);
+      setAbsenceSuccess('');
+      return;
+    }
+    onAddUnauthorizedAbsence(focusedEmployee.id, absenceDate);
+    setAbsenceError('');
+    setAbsenceSuccess(`Marked ${absenceDate} as unauthorized absence.`);
+    setTimeout(() => setAbsenceSuccess(''), 4000);
+  };
+
+  const unreadMessagesCount = isBossView
+    ? messages.filter((m) => m.recipientRole === 'boss' && !m.read).length
+    : messages.filter((m) => m.recipientRole === 'manager' && !m.read).length;
+
+  return (
+    <div className="space-y-8" id="admin-dashboard-container">
+      {/* Executive Boss Audit Banner */}
+      {isBossView && (
+        <div className="bg-amber-50 p-5 rounded-2xl border border-amber-300 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" id="boss-executive-banner">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Crown className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-black text-amber-950">Executive Boss Dashboard (Read-Only)</h2>
+                <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 border border-amber-300 uppercase tracking-wide">
+                  CEO Audit Oversight
+                </span>
+              </div>
+              <p className="text-xs text-amber-900/80 mt-0.5 font-medium leading-relaxed">
+                You have full access to view company payroll, wages, attendance logs, and advance records. Modifications are executed by the Operations Manager. Use the <strong>Executive Comms</strong> tab to send directives directly to the Operations Manager.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="boss-open-comms-btn"
+            onClick={() => {
+              setActiveSubTab('communications');
+              onMarkMessagesRead?.('boss');
+            }}
+            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 shrink-0 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" /> Message Manager
+            {unreadMessagesCount > 0 && (
+              <span className="px-1.5 py-0.5 bg-white text-amber-900 rounded-full text-[10px] font-black">
+                {unreadMessagesCount}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Office Overview KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6" id="admin-kpis">
+        {/* KPI 1: Net Payroll */}
+        <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-md border border-slate-950 relative overflow-hidden">
+          <div className="absolute right-0 bottom-0 translate-x-4 translate-y-4 opacity-10">
+            <DollarSign className="w-36 h-36" />
+          </div>
+          <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+            Total Company Payroll
+          </span>
+          <div className="flex items-baseline gap-1 mt-2">
+            <span className="text-3xl font-extrabold" id="total-payroll-liability">
+              {formatCurrency(totalOfficeNetLiability)}
+            </span>
+            <span className="text-slate-400 text-xs font-semibold">USD Net</span>
+          </div>
+          <p className="text-xs text-slate-400 mt-2">
+            Gross: ${Math.round(totalOfficeGross * 100) / 100} | Advances: ${Math.round(totalOfficeApprovedAdvances * 100) / 100}
+          </p>
+        </div>
+
+        {/* KPI 2: Employees Working Today */}
+        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute right-0 bottom-0 translate-x-2 translate-y-2 opacity-5">
+            <Users className="w-24 h-24 text-slate-800" />
+          </div>
+          <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+            Currently Working Today
+          </span>
+          <div className="flex items-baseline gap-1 mt-2">
+            <span className="text-3xl font-extrabold text-slate-900" id="total-employees-count">
+              {workingTodayCount}
+            </span>
+            <span className="text-slate-500 text-xs font-semibold">
+              / {totalEmployees} active
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-2 truncate">
+            {workingTodayCount > 0
+              ? `Staff clocked in: ${employeesWorkingToday.map(e => e.name).join(', ')}`
+              : 'No shifts logged for today'}
+          </p>
+        </div>
+
+        {/* KPI 3: Shifts Logged */}
+        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute right-0 bottom-0 translate-x-2 translate-y-2 opacity-5">
+            <Clock className="w-24 h-24 text-slate-800" />
+          </div>
+          <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+            Total Shifts Logged
+          </span>
+          <div className="flex items-baseline gap-1 mt-2">
+            <span className="text-3xl font-extrabold text-slate-900" id="total-shifts-count">
+              {totalShiftsLogged}
+            </span>
+            <span className="text-slate-500 text-xs font-semibold">
+              Shifts
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-2">
+            {attendances.filter(a => a.isLate).length} attendance record(s) flagged late.
+          </p>
+        </div>
+
+        {/* KPI 4: Pending Advances */}
+        <div
+          id="kpi-pending-advances"
+          onClick={() => setActiveSubTab('advances')}
+          className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden cursor-pointer hover:border-indigo-300 hover:shadow-md transition group"
+          title="Click to view salary advance requests queue"
+        >
+          <div className="absolute right-0 bottom-0 translate-x-2 translate-y-2 opacity-5 group-hover:opacity-10 transition">
+            <TrendingDown className="w-24 h-24 text-slate-800" />
+          </div>
+          <div className="flex justify-between items-start">
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+              Pending Advances & Absences
+            </span>
+            <span className="text-[10px] font-bold text-indigo-600 group-hover:underline flex items-center gap-0.5">
+              View Queue <ChevronRight className="w-3 h-3" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1 mt-2">
+            <span className="text-3xl font-extrabold text-slate-900">
+              {pendingAdvancesCount}
+            </span>
+            <span className="text-slate-500 text-xs font-semibold">
+              Advance Requests
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-2">
+            {pendingAdvancesCount} pending request(s); {activeEmployees.reduce((sum, e) => sum + (e.unauthorizedAbsences?.length || 0), 0) + autoAbsencesCount} absence(s) tracked.
+          </p>
+        </div>
+      </div>
+
+      {/* Admin Quick Settings / Recovery Bar */}
+      {!isBossView && (
+        <div className="flex justify-between items-center bg-slate-100 p-4 rounded-xl border border-slate-200">
+          <span className="text-xs text-slate-600 font-medium flex items-center gap-1.5">
+            <Sliders className="w-3.5 h-3.5 text-slate-400" /> Operations management bar:
+          </span>
+          <button
+            type="button"
+            onClick={onResetToDefaults}
+            className="text-xs bg-white text-rose-700 hover:bg-rose-50 font-bold px-3 py-1.5 rounded-lg border border-slate-300 transition cursor-pointer shadow-xs"
+          >
+            Clear All Records
+          </button>
+        </div>
+      )}
+
+      {/* Primary Tab Bar */}
+      <div className="flex border-b border-slate-200 overflow-x-auto" id="admin-tab-bar">
+        <button
+          type="button"
+          id="tab-employees-list"
+          onClick={() => setActiveSubTab('employees')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 shrink-0 cursor-pointer ${
+            activeSubTab === 'employees'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Users className="w-4 h-4" /> Employee Directory ({activeEmployees.length})
+        </button>
+        <button
+          type="button"
+          id="tab-pending-registrations"
+          onClick={() => setActiveSubTab('pending-approvals')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'pending-approvals'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Clock className="w-4 h-4" /> New Registrations
+          {pendingEmployees.length > 0 && (
+            <span className="ml-1 px-1.5 py-0.5 bg-amber-500 text-white text-[10px] font-extrabold rounded-full">
+              {pendingEmployees.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          id="tab-advance-requests"
+          onClick={() => setActiveSubTab('advances')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'advances'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <TrendingDown className="w-4 h-4" /> Advance Requests
+          {pendingAdvancesCount > 0 && (
+            <span className="ml-1 px-1.5 py-0.5 bg-indigo-600 text-white text-[10px] font-extrabold rounded-full">
+              {pendingAdvancesCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          id="tab-automatic-absences"
+          onClick={() => setActiveSubTab('absences')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'absences'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Calendar className="w-4 h-4" /> Auto-Absence Tracker
+          {autoAbsencesCount > 0 && (
+            <span className="ml-1 px-1.5 py-0.5 bg-rose-600 text-white text-[10px] font-extrabold rounded-full">
+              {autoAbsencesCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          id="tab-admin-communications"
+          onClick={() => {
+            setActiveSubTab('communications');
+            onMarkMessagesRead?.(isBossView ? 'boss' : 'manager');
+          }}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'communications'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          {isBossView ? (
+            <Crown className="w-4 h-4 text-amber-600" />
+          ) : (
+            <Mail className="w-4 h-4 text-indigo-600" />
+          )}
+          <span>{isBossView ? 'Executive Comms to Manager' : 'Staff & Executive Messages'}</span>
+          {unreadMessagesCount > 0 && (
+            <span className={`ml-1 px-1.5 py-0.5 text-white text-[10px] font-extrabold rounded-full ${
+              isBossView ? 'bg-amber-600' : 'bg-rose-500 animate-pulse'
+            }`}>
+              {unreadMessagesCount}
+            </span>
+          )}
+        </button>
+
+        {/* Executive Delegation: Manage Operations Managers (Boss Only) */}
+        {isBossView && (
+          <button
+            type="button"
+            id="tab-manage-managers"
+            onClick={() => setActiveSubTab('managers')}
+            className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+              activeSubTab === 'managers'
+                ? 'border-amber-600 text-amber-900 bg-amber-50/50'
+                : 'border-transparent text-slate-400 hover:text-slate-600'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-amber-600" />
+            <span>Operations Managers</span>
+            <span className="ml-1 px-1.5 py-0.5 bg-amber-600 text-white text-[10px] font-extrabold rounded-full">
+              {managers.length}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* Tab 1: Employee Directory */}
+      {activeSubTab === 'employees' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8" id="employees-tab-content">
+          <div className="lg:col-span-7 space-y-6">
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-lg">Active Personnel Directory</h3>
+                  <p className="text-sm text-slate-500">Search workers, view earnings, and oversee hours</p>
+                </div>
+                {isBossView ? (
+                  <span className="bg-amber-50 text-amber-900 border border-amber-200 text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 self-start sm:self-center shadow-2xs">
+                    <Lock className="w-3.5 h-3.5 text-amber-700" /> Read-Only Directory
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    id="add-employee-trigger"
+                    onClick={() => setShowAddEmployeeForm(!showAddEmployeeForm)}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer self-start sm:self-center"
+                  >
+                    <UserPlus className="w-4 h-4" /> Add New Employee
+                  </button>
+                )}
+              </div>
+
+              {/* Add Employee Form */}
+              <AnimatePresence>
+                {showAddEmployeeForm && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="overflow-hidden mb-6"
+                  >
+                    <form onSubmit={handleAddEmployeeSubmit} className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4" id="add-employee-form-element">
+                      <div className="flex items-center gap-2 text-slate-800 font-bold text-sm mb-1">
+                        <UserPlus className="w-4 h-4 text-indigo-600" /> Create New Staff Account
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Full Name</label>
+                          <input
+                            type="text"
+                            id="new-employee-name-input"
+                            placeholder="e.g. Robert Downey"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpName}
+                            onChange={(e) => setNewEmpName(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Work Email (Login ID)</label>
+                          <input
+                            type="email"
+                            id="new-employee-email-input"
+                            placeholder="e.g. robert@chronospay.com"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpEmail}
+                            onChange={(e) => setNewEmpEmail(e.target.value)}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password</label>
+                          <input
+                            type="text"
+                            id="new-employee-password-input"
+                            placeholder="password123"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpPassword}
+                            onChange={(e) => setNewEmpPassword(e.target.value)}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Employee Type</label>
+                          <select
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none h-[34px]"
+                            value={newEmpType}
+                            onChange={(e) => {
+                              const val = e.target.value as 'part-time' | 'full-time';
+                              setNewEmpType(val);
+                              if (val === 'full-time') {
+                                setNewEmpDaysOff(['Sunday']);
+                              } else {
+                                setNewEmpDaysOff(['Saturday', 'Sunday']);
+                              }
+                            }}
+                          >
+                            <option value="part-time">Part-Time (Hourly Wage)</option>
+                            <option value="full-time">Full-Time (Fixed Salary + Overtime)</option>
+                          </select>
+                        </div>
+                        {newEmpType === 'full-time' && (
+                          <>
+                            <div className="sm:col-span-2">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Fixed Monthly Salary ($)</label>
+                              <input
+                                type="number"
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                                value={newEmpFixedSalary}
+                                onChange={(e) => setNewEmpFixedSalary(e.target.value)}
+                                min="0"
+                                step="1"
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Duty Start Time</label>
+                              <input
+                                type="time"
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                                value={newEmpDutyStartTime}
+                                onChange={(e) => setNewEmpDutyStartTime(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Duty End Time</label>
+                              <input
+                                type="time"
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                                value={newEmpDutyEndTime}
+                                onChange={(e) => setNewEmpDutyEndTime(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </>
+                        )}
+                        <div className={newEmpType === 'full-time' ? 'sm:col-span-1' : 'sm:col-span-2'}>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                            {newEmpType === 'full-time' ? 'Overtime Rate ($/hr)' : 'Hourly Rate ($/hr)'}
+                          </label>
+                          <input
+                            type="number"
+                            id="new-employee-rate-input"
+                            placeholder="20"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpRate}
+                            onChange={(e) => setNewEmpRate(e.target.value)}
+                            min="0"
+                            step="0.01"
+                            required
+                          />
+                        </div>
+                        <div className={newEmpType === 'full-time' ? 'sm:col-span-1' : 'sm:col-span-2'}>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Night Bonus ($/shift)</label>
+                          <input
+                            type="number"
+                            id="new-employee-bonus-input"
+                            placeholder="50"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpBonus}
+                            onChange={(e) => setNewEmpBonus(e.target.value)}
+                            min="0"
+                            step="1"
+                            required
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2.5 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddEmployeeForm(false)}
+                          className="px-3.5 py-1.5 text-xs text-slate-500 hover:text-slate-700 bg-white border border-slate-300 rounded-lg font-semibold transition cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          id="submit-new-employee-button"
+                          className="px-3.5 py-1.5 text-xs text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg font-semibold transition shadow-sm cursor-pointer"
+                        >
+                          Add Employee
+                        </button>
+                      </div>
+                    </form>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Search Bar */}
+              <div className="relative mb-4">
+                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search employees by name..."
+                  id="employee-search-bar"
+                  className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white outline-none transition text-slate-700"
+                  value={employeeSearch}
+                  onChange={(e) => setEmployeeSearch(e.target.value)}
+                />
+              </div>
+
+              {/* Employee list */}
+              {filteredSummaries.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 text-sm">
+                  No employees matched your criteria.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredSummaries.map(({ employee: emp, summary }) => {
+                    const isSelected = selectedEmpId === emp.id;
+                    return (
+                      <div
+                        key={emp.id}
+                        onClick={() => setSelectedEmpId(emp.id)}
+                        className={`p-4 rounded-xl border transition cursor-pointer flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 ${
+                          isSelected
+                            ? 'bg-indigo-50/50 border-indigo-200 ring-2 ring-indigo-500/10'
+                            : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-900">{emp.name}</span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                              emp.employeeType === 'full-time'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}>
+                              {emp.employeeType === 'full-time' ? 'Full-Time' : 'Part-Time'}
+                            </span>
+                            {(emp.unauthorizedAbsences?.length || 0) > 0 && (
+                              <span className="px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 text-[10px] font-bold rounded-full">
+                                {emp.unauthorizedAbsences.length} Absence(s)
+                              </span>
+                            )}
+                          </div>
+                          
+                          <div className="text-[11px] text-slate-400 font-medium">
+                            {emp.email || `${(emp.name || 'staff').toLowerCase().replace(/\s+/g, '')}@chronospay.com`}
+                          </div>
+                          
+                          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-1 font-medium">
+                            {emp.employeeType === 'full-time' ? (
+                              <>
+                                <span className="flex items-center gap-1 font-semibold text-slate-700">
+                                  <DollarSign className="w-3.5 h-3.5 text-slate-400" /> Fixed Salary: ${emp.fixedSalary}/mo
+                                </span>
+                                <span className="flex items-center gap-1 text-indigo-600 bg-indigo-50/70 border border-indigo-100 px-2 py-0.5 rounded-md text-[11px] font-semibold">
+                                  <Clock className="w-3 h-3 text-indigo-500" /> Duty: {emp.dutyStartTime || '09:00'} - {emp.dutyEndTime || '18:00'}
+                                </span>
+                                <span className="flex items-center gap-1 text-slate-600">
+                                  OT Rate: ${emp.hourlyRate}/hr
+                                </span>
+                              </>
+                            ) : (
+                              <span className="flex items-center gap-1">
+                                <DollarSign className="w-3.5 h-3.5 text-slate-400" /> Rate: ${emp.hourlyRate}/hr
+                              </span>
+                            )}
+                            <span className="flex items-center gap-1">
+                              <Percent className="w-3.5 h-3.5 text-slate-400" /> Night Bonus: ${emp.nightBonus}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-slate-400" /> Hours: {summary.totalHours} hrs {emp.employeeType === 'full-time' && summary.overtimeHours > 0 && `(OT: +${summary.overtimeHours} hrs)`}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between w-full sm:w-auto sm:justify-end gap-4 border-t border-slate-100 sm:border-t-0 pt-3 sm:pt-0">
+                          <div className="text-left sm:text-right">
+                            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Net Running Salary</span>
+                            <span className={`text-base font-extrabold ${summary.netSalary < 0 ? 'text-rose-600' : 'text-slate-800'}`}>
+                              {formatCurrency(summary.netSalary)}
+                            </span>
+                            {summary.netSalary < 0 && (
+                              <span className="text-[9px] font-bold text-rose-500 uppercase tracking-tight block">
+                                Advance Deficit
+                              </span>
+                            )}
+                          </div>
+                          <ChevronRight className={`w-5 h-5 text-slate-400 transition ${isSelected ? 'translate-x-1 text-indigo-500' : ''}`} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Focused Employee Side Column */}
+          <div className="lg:col-span-5 space-y-6">
+            {focusedEmployee ? (
+              <div className="space-y-6">
+                {/* Overview & Calculations */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider block">Currently Selected</h4>
+                      <h3 className="font-extrabold text-slate-900 text-xl mt-0.5">{focusedEmployee.name}</h3>
+                      <p className="text-xs text-slate-400">Account Created: {focusedEmployee.createdAt}</p>
+                    </div>
+                    {isBossView ? (
+                      <span className="px-2.5 py-1 bg-slate-100 text-slate-500 rounded-lg text-xs font-semibold flex items-center gap-1 border border-slate-200">
+                        <Lock className="w-3.5 h-3.5 text-slate-400" /> Read-Only
+                      </span>
+                    ) : empToDeleteId === focusedEmployee.id ? (
+                      <div className="flex items-center gap-1.5 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200 text-[11px]">
+                        <span className="font-bold text-rose-800">Confirm?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteEmployee(focusedEmployee.id);
+                            setEmpToDeleteId('');
+                            setSelectedEmpId('');
+                          }}
+                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-lg transition text-[10px] cursor-pointer"
+                        >
+                          Yes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEmpToDeleteId('')}
+                          className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-extrabold rounded-lg transition text-[10px] cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        id={`delete-employee-${focusedEmployee.id}`}
+                        onClick={() => setEmpToDeleteId(focusedEmployee.id)}
+                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                        title="Remove Employee"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const focusedSalary = calculateEmployeeSalary(focusedEmployee, attendances, advances);
+                    return (
+                      <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2 text-xs text-slate-700">
+                        <div className="font-bold text-slate-800 text-[11px] uppercase tracking-wider border-b border-slate-200 pb-1.5 flex justify-between items-center">
+                          <span>Salary Calculation Details</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            focusedEmployee.employeeType === 'full-time'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                          }`}>
+                            {focusedEmployee.employeeType === 'full-time' ? 'Full-Time Account' : 'Part-Time Account'}
+                          </span>
+                        </div>
+                        
+                        {focusedEmployee.employeeType === 'full-time' ? (
+                          <>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Fixed base salary:</span>
+                              <span className="font-semibold text-slate-800">${focusedEmployee.fixedSalary}</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-slate-500">Fixed duty schedule:</span>
+                              <span className="font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 text-[11px]">
+                                {focusedEmployee.dutyStartTime || '09:00'} – {focusedEmployee.dutyEndTime || '18:00'}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Overtime hours:</span>
+                              <span className="font-semibold text-slate-800">
+                                {focusedSalary.overtimeHours} hrs (+${focusedSalary.overtimePay})
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Night shift bonus:</span>
+                              <span className="font-semibold text-slate-800">
+                                {focusedSalary.nightShiftsCount} logged (+${focusedSalary.nightBonusTotal})
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center bg-emerald-50/70 p-2 rounded-lg border border-emerald-200">
+                              <span className="text-emerald-900 font-bold text-[11px]">Total Additions (OT + Night):</span>
+                              <span className="font-extrabold text-emerald-800 text-xs">
+                                +${focusedSalary.totalAdditionalPay}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center text-[10px] text-amber-800 bg-amber-50/60 p-2 rounded-lg border border-amber-200">
+                              <span>Unworked / Missed hours:</span>
+                              <span className="font-bold">
+                                {focusedSalary.totalUnworkedHours} hrs ({focusedSalary.totalLateHours}h late, {focusedSalary.totalEarlyLeaveHours}h early) • $0 Ded
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Regular hours worked:</span>
+                              <span className="font-semibold text-slate-800">
+                                {focusedSalary.totalHours} hours (${Math.round(focusedSalary.totalHours * focusedEmployee.hourlyRate * 100) / 100})
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Night shift bonus:</span>
+                              <span className="font-semibold text-slate-800">
+                                {focusedSalary.nightShiftsCount} logged (+${focusedSalary.nightBonusTotal})
+                              </span>
+                            </div>
+                          </>
+                        )}
+                        <div className="flex justify-between border-b border-slate-200 pb-2">
+                          <span className="text-slate-500">Gross accrued earnings:</span>
+                          <span className="font-bold text-slate-900">
+                            ${focusedSalary.grossSalary}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Approved salary advances:</span>
+                          <span className="font-bold text-rose-600">
+                            -${focusedSalary.approvedAdvances}
+                          </span>
+                        </div>
+                        <div className={`flex justify-between items-center p-2.5 rounded-lg border mt-2.5 text-[11px] ${
+                          focusedSalary.netSalary < 0 
+                            ? 'bg-rose-50 border-rose-200' 
+                            : 'bg-indigo-50 border-indigo-100'
+                        }`}>
+                          <div>
+                            <span className={`font-bold uppercase tracking-wider block ${
+                              focusedSalary.netSalary < 0 ? 'text-rose-900' : 'text-indigo-950'
+                            }`}>
+                              Net running salary:
+                            </span>
+                            {focusedSalary.netSalary < 0 && (
+                              <span className="text-[10px] text-rose-600 font-semibold">
+                                Advances exceed gross by ${focusedSalary.deficitAmount}
+                              </span>
+                            )}
+                          </div>
+                          <span className={`text-sm font-extrabold ${
+                            focusedSalary.netSalary < 0 ? 'text-rose-700' : 'text-indigo-700'
+                          }`}>
+                            {formatCurrency(focusedSalary.netSalary)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {!isBossView && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTargetCommsEmployeeId(focusedEmployee.id);
+                        setActiveSubTab('communications');
+                        onMarkMessagesRead?.('manager', focusedEmployee.id);
+                      }}
+                      className="w-full mt-2 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Mail className="w-3.5 h-3.5" /> Message {focusedEmployee.name} Directly
+                    </button>
+                  )}
+                </div>
+
+                {/* Rates Override Panel */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                  <h4 className="font-bold text-slate-900 text-base mb-1">Set / Override Compensation & Schedule</h4>
+                  <p className="text-xs text-slate-400 mb-4 font-medium">Set direct payroll rules and weekends.</p>
+                  
+                  <form onSubmit={handleOverrideRatesSubmit} className="space-y-4" id="override-rates-form">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="col-span-2">
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">Employee Type</label>
+                        <select
+                          disabled={isBossView}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none h-[34px]"
+                          value={overrideEmpType}
+                          onChange={(e) => {
+                            const val = e.target.value as 'part-time' | 'full-time';
+                            setOverrideEmpType(val);
+                            if (val === 'full-time') {
+                              setOverrideDaysOff(['Sunday']);
+                            } else {
+                              setOverrideDaysOff(['Saturday', 'Sunday']);
+                            }
+                          }}
+                        >
+                          <option value="part-time">Part-Time (Hourly Wage)</option>
+                          <option value="full-time">Full-Time (Fixed Salary + Overtime)</option>
+                        </select>
+                      </div>
+                      {overrideEmpType === 'full-time' && (
+                        <>
+                          <div className="col-span-2">
+                            <label className="text-xs font-semibold text-slate-500 block mb-1">Fixed Monthly Salary ($)</label>
+                            <input
+                              type="number"
+                              disabled={isBossView}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                              value={overrideFixedSalary}
+                              onChange={(e) => setOverrideFixedSalary(e.target.value)}
+                              min="0"
+                              step="1"
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-slate-500 block mb-1">Duty Start Time</label>
+                            <input
+                              type="time"
+                              disabled={isBossView}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                              value={overrideDutyStartTime}
+                              onChange={(e) => setOverrideDutyStartTime(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-slate-500 block mb-1">Duty End Time</label>
+                            <input
+                              type="time"
+                              disabled={isBossView}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                              value={overrideDutyEndTime}
+                              onChange={(e) => setOverrideDutyEndTime(e.target.value)}
+                              required
+                            />
+                          </div>
+                        </>
+                      )}
+                      <div>
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">
+                          {overrideEmpType === 'full-time' ? 'Overtime Rate ($/hr)' : 'Hourly Rate ($/hr)'}
+                        </label>
+                        <input
+                          type="number"
+                          id="admin-override-rate-input"
+                          disabled={isBossView}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                          value={overrideRate}
+                          onChange={(e) => setOverrideRate(e.target.value)}
+                          min="0"
+                          step="0.01"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">Night Bonus ($)</label>
+                        <input
+                          type="number"
+                          id="admin-override-bonus-input"
+                          disabled={isBossView}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                          value={overrideBonus}
+                          onChange={(e) => setOverrideBonus(e.target.value)}
+                          min="0"
+                          step="1"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500 block mb-1">Customized Days Off / Weekend</label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day) => {
+                          const checked = overrideDaysOff.includes(day);
+                          return (
+                            <label
+                              key={day}
+                              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[10px] font-bold select-none transition ${
+                                isBossView ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
+                              } ${
+                                checked
+                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={isBossView}
+                                checked={checked}
+                                onChange={() => {
+                                  if (isBossView) return;
+                                  if (checked) {
+                                    setOverrideDaysOff(overrideDaysOff.filter((d) => d !== day));
+                                  } else {
+                                    setOverrideDaysOff([...overrideDaysOff, day]);
+                                  }
+                                }}
+                                className="sr-only"
+                              />
+                              {day.slice(0, 3)}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {!isBossView && (
+                      <button
+                        type="submit"
+                        id="save-override-rates"
+                        className="w-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 rounded-xl transition shadow-xs cursor-pointer"
+                      >
+                        Update Rates & Days Off
+                      </button>
+                    )}
+                  </form>
+                </div>
+
+                {/* Notifications Panel */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                  <h4 className="font-bold text-slate-900 text-base mb-1">Send Employee Notification</h4>
+                  <p className="text-xs text-slate-400 mb-4">Post notice to employee dashboard.</p>
+                  
+                  {!isBossView && (
+                    <form onSubmit={handleSendWarningSubmit} className="space-y-3" id="admin-warning-form">
+                      <textarea
+                        placeholder="e.g. Please log your shift for July 11."
+                        id="warning-message-textarea"
+                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium focus:ring-2 focus:ring-indigo-500 outline-none min-h-[70px] resize-none"
+                        value={warningMessage}
+                        onChange={(e) => setWarningMessage(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="submit"
+                        id="send-warning-button"
+                        className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" /> Send Notice
+                      </button>
+                    </form>
+                  )}
+                  <AnimatePresence>
+                    {warningSuccess && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="bg-emerald-50 text-emerald-800 border border-emerald-100 p-2 text-xs rounded-lg mt-2.5 font-semibold text-center"
+                        id="warning-success-alert"
+                      >
+                        {warningSuccess}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Unauthorized Absence Manager */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-base mb-1">Unauthorized Absence Manager</h4>
+                    <p className="text-xs text-slate-400">Mark unexcused absence dates.</p>
+                  </div>
+
+                  {!isBossView && (
+                    <form onSubmit={handleMarkAbsenceSubmit} className="space-y-3" id="unauthorized-absence-form">
+                      <div>
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">Absence Date</label>
+                        <input
+                          type="date"
+                          id="absence-date-picker"
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-xs text-slate-800 font-semibold"
+                          value={absenceDate}
+                          onChange={(e) => setAbsenceDate(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        id="mark-absence-button"
+                        className="w-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold py-2.5 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Calendar className="w-3.5 h-3.5" /> Mark Unauthorized Absence
+                      </button>
+                    </form>
+                  )}
+
+                  <AnimatePresence>
+                    {absenceError && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="bg-rose-50 text-rose-800 border border-rose-200 p-2.5 text-xs rounded-xl font-medium"
+                      >
+                        {absenceError}
+                      </motion.div>
+                    )}
+                    {absenceSuccess && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="bg-emerald-50 text-emerald-800 border border-emerald-100 p-2.5 text-xs rounded-xl font-medium"
+                      >
+                        {absenceSuccess}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {(focusedEmployee.unauthorizedAbsences?.length || 0) > 0 && (
+                    <div className="border-t border-slate-100 pt-3.5 space-y-2">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Logged Absences:</span>
+                      <div className="flex flex-wrap gap-2">
+                        {focusedEmployee.unauthorizedAbsences.map((date) => (
+                          <span
+                            key={date}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-rose-50 border border-rose-100 text-rose-700 text-xs font-semibold rounded-full"
+                          >
+                            {date}
+                            {!isBossView && (
+                              <button
+                                type="button"
+                                id={`remove-absence-${date}`}
+                                onClick={() => onRemoveUnauthorizedAbsence(focusedEmployee.id, date)}
+                                className="text-rose-400 hover:text-rose-800 p-0.5 rounded-full cursor-pointer"
+                                title="Clear Absence"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Shift Logs and Late Status Toggle */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                  <h4 className="font-bold text-slate-900 text-base mb-1">Shift Logs & Late Tracker</h4>
+                  {attendances.filter((att) => att.employeeId === focusedEmployee.id).length === 0 ? (
+                    <p className="text-xs text-slate-400 italic text-center py-4 bg-slate-50 rounded-lg">No shifts logged.</p>
+                  ) : (
+                    <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                      {attendances
+                        .filter((att) => att.employeeId === focusedEmployee.id)
+                        .map((att) => {
+                          const ftMetrics = focusedEmployee.employeeType === 'full-time'
+                            ? calculateFullTimeShiftMetrics(att, focusedEmployee)
+                            : null;
+                          return (
+                            <div key={att.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center">
+                              <div>
+                                <div className="font-semibold text-slate-800 flex items-center gap-1.5 flex-wrap">
+                                  <span>{att.date}</span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    (att.shiftType || '').toLowerCase() === 'night'
+                                      ? 'bg-purple-50 text-purple-700 border border-purple-100'
+                                      : 'bg-amber-50 text-amber-700 border border-amber-100'
+                                  }`}>
+                                    {att.shiftType} Shift
+                                  </span>
+                                  {ftMetrics && ftMetrics.totalAdditionalPay > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      +${ftMetrics.totalAdditionalPay} (
+                                      {ftMetrics.overtimeHours > 0 ? `${ftMetrics.overtimeHours}h OT` : ''}
+                                      {ftMetrics.overtimeHours > 0 && ftMetrics.nightBonusApplied ? ' + ' : ''}
+                                      {ftMetrics.nightBonusApplied ? `$${ftMetrics.nightBonusPay} Night` : ''})
+                                    </span>
+                                  )}
+                                  {ftMetrics && (
+                                    ftMetrics.unworkedHours === 0 ? (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        0h Unworked
+                                      </span>
+                                    ) : (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                        {ftMetrics.unworkedHours}h Missed ($0 Ded)
+                                      </span>
+                                    )
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-500 font-medium">
+                                  {att.clockIn} - {att.clockOut} ({att.hoursWorked} hrs)
+                                </div>
+                              </div>
+                              <div>
+                                {!isBossView && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleLate && onToggleLate(att.id)}
+                                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold transition flex items-center gap-1 cursor-pointer border ${
+                                      att.isLate
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <AlertTriangle className={`w-3.5 h-3.5 ${att.isLate ? 'text-rose-500' : 'text-slate-400'}`} />
+                                    {att.isLate ? 'LATE' : 'Mark Late'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-400 text-sm">
+                Select an employee to review details.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: Pending Registrations */}
+      {activeSubTab === 'pending-approvals' && (
+        <div className="space-y-6" id="pending-approvals-tab-content">
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <div className="mb-6">
+              <h3 className="font-bold text-slate-900 text-lg">New Account Registrations</h3>
+              <p className="text-sm text-slate-500 leading-relaxed">
+                Review and approve employees who registered standard user accounts on ChronosPay.
+              </p>
+            </div>
+            {pendingEmployees.length === 0 ? (
+              <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
+                <p className="text-slate-700 font-semibold text-sm">All Registrations Processed</p>
+                <p className="text-slate-400 text-xs mt-1">There are no pending accounts waiting for approval.</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                {pendingEmployees.map((pendingEmp) => {
+                  const isConfiguring = showApproveForm && selectedPendingId === pendingEmp.id;
+                  return (
+                    <div key={pendingEmp.id} className="p-5 bg-white space-y-4">
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div>
+                          <span className="font-extrabold text-slate-900 block text-base">{pendingEmp.name}</span>
+                          <span className="text-[10px] text-indigo-600 font-extrabold inline-block mt-1.5 uppercase tracking-wider bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-lg">
+                            Username: {pendingEmp.name}
+                          </span>
+                        </div>
+                        {isBossView ? (
+                          <span className="px-3.5 py-2 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 text-amber-700" /> Pending Manager Onboarding
+                          </span>
+                        ) : (
+                          <div className="flex gap-2.5 w-full sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPendingId(pendingEmp.id);
+                                setShowApproveForm(!isConfiguring);
+                                setPendingEmpType(pendingEmp.employeeType || 'part-time');
+                                setPendingEmpFixedSalary((pendingEmp.fixedSalary || 1500).toString());
+                                setPendingEmpRate(pendingEmp.hourlyRate ? pendingEmp.hourlyRate.toString() : '20');
+                                setPendingEmpBonus(pendingEmp.nightBonus ? pendingEmp.nightBonus.toString() : '50');
+                                setPendingEmpDutyStartTime(pendingEmp.dutyStartTime || '09:00');
+                                setPendingEmpDutyEndTime(pendingEmp.dutyEndTime || '18:00');
+                                setPendingEmpDaysOff(
+                                  pendingEmp.daysOff && pendingEmp.daysOff.length > 0
+                                    ? pendingEmp.daysOff
+                                    : pendingEmp.employeeType === 'full-time'
+                                    ? ['Sunday']
+                                    : ['Saturday', 'Sunday']
+                                );
+                              }}
+                              className={`flex-1 sm:flex-initial px-4 py-2 text-xs font-bold rounded-xl border transition cursor-pointer select-none text-center ${
+                                isConfiguring
+                                  ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700'
+                                  : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                              }`}
+                            >
+                              {isConfiguring ? 'Close Panel' : 'Configure & Approve'}
+                            </button>
+                            {pendingToDeleteId === pendingEmp.id ? (
+                              <div className="flex items-center gap-2 bg-rose-50 p-2.5 rounded-xl border border-rose-200 text-xs">
+                                <span className="font-bold text-rose-800">Reject?</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteEmployee(pendingEmp.id);
+                                    setPendingToDeleteId('');
+                                  }}
+                                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-lg text-[10px] cursor-pointer"
+                                >
+                                  Yes
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingToDeleteId('')}
+                                  className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-extrabold rounded-lg text-[10px] cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setPendingToDeleteId(pendingEmp.id)}
+                                className="px-4 py-2 text-xs font-bold text-rose-600 hover:text-white hover:bg-rose-600 bg-white border border-rose-200 rounded-xl transition cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {isConfiguring && (
+                        <motion.form
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          onSubmit={(e) => handleApproveEmployeeSubmit(e, pendingEmp.id)}
+                          className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-4 mt-2"
+                        >
+                          {/* 1. Employment Type Selector */}
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                              Employment Classification
+                            </label>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingEmpType('part-time');
+                                  if (pendingEmpDaysOff.length === 0 || (pendingEmpDaysOff.length === 1 && pendingEmpDaysOff.includes('Sunday'))) {
+                                    setPendingEmpDaysOff(['Saturday', 'Sunday']);
+                                  }
+                                }}
+                                className={`py-2.5 px-3.5 rounded-xl border text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                                  pendingEmpType === 'part-time'
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                <span>Part-Time (Hourly Wage)</span>
+                                {pendingEmpType === 'part-time' && <Check className="w-4 h-4" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingEmpType('full-time');
+                                  if (pendingEmpDaysOff.length === 0 || (pendingEmpDaysOff.includes('Saturday') && pendingEmpDaysOff.includes('Sunday'))) {
+                                    setPendingEmpDaysOff(['Sunday']);
+                                  }
+                                }}
+                                className={`py-2.5 px-3.5 rounded-xl border text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                                  pendingEmpType === 'full-time'
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                }`}
+                              >
+                                <span>Full-Time (Fixed Monthly Salary)</span>
+                                {pendingEmpType === 'full-time' && <Check className="w-4 h-4" />}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 2. Salary & Duty Time Fields */}
+                          {pendingEmpType === 'full-time' ? (
+                            <div className="space-y-4 pt-1">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Fixed Monthly Base ($)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpFixedSalary}
+                                    onChange={(e) => setPendingEmpFixedSalary(e.target.value)}
+                                    min="0"
+                                    step="1"
+                                    required
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Duty Shift Start
+                                  </label>
+                                  <input
+                                    type="time"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpDutyStartTime}
+                                    onChange={(e) => setPendingEmpDutyStartTime(e.target.value)}
+                                    required
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Duty Shift End
+                                  </label>
+                                  <input
+                                    type="time"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpDutyEndTime}
+                                    onChange={(e) => setPendingEmpDutyEndTime(e.target.value)}
+                                    required
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Overtime (OT) Rate ($/hr)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpRate}
+                                    onChange={(e) => setPendingEmpRate(e.target.value)}
+                                    min="0"
+                                    step="0.01"
+                                    required
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Night Bonus ($/shift)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpBonus}
+                                    onChange={(e) => setPendingEmpBonus(e.target.value)}
+                                    min="0"
+                                    step="1"
+                                    required
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                              <div>
+                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                  Hourly Pay Rate ($/hr)
+                                </label>
+                                <input
+                                  type="number"
+                                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                  value={pendingEmpRate}
+                                  onChange={(e) => setPendingEmpRate(e.target.value)}
+                                  min="0"
+                                  step="0.01"
+                                  required
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                  Night Bonus ($/shift)
+                                </label>
+                                <input
+                                  type="number"
+                                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                  value={pendingEmpBonus}
+                                  onChange={(e) => setPendingEmpBonus(e.target.value)}
+                                  min="0"
+                                  step="1"
+                                  required
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {/* 3. Days Off Selection */}
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                              Designated Weekly Days Off
+                            </label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day) => {
+                                const isDayOff = pendingEmpDaysOff.includes(day);
+                                return (
+                                  <button
+                                    key={day}
+                                    type="button"
+                                    onClick={() => {
+                                      if (isDayOff) {
+                                        setPendingEmpDaysOff(pendingEmpDaysOff.filter((d) => d !== day));
+                                      } else {
+                                        setPendingEmpDaysOff([...pendingEmpDaysOff, day]);
+                                      }
+                                    }}
+                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition cursor-pointer ${
+                                      isDayOff
+                                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {day.slice(0, 3)}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <p className="text-[11px] text-slate-400 font-medium mt-1">
+                              Selected days are counted as scheduled rest days. Shifts logged on these days are treated as rest-day work.
+                            </p>
+                          </div>
+
+                          {/* 4. Optional Onboarding Note */}
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                              Welcome & Onboarding Note (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                              placeholder="e.g. Welcome aboard! Your schedule and payroll profile are now active."
+                              value={pendingEmpWelcome}
+                              onChange={(e) => setPendingEmpWelcome(e.target.value)}
+                            />
+                          </div>
+
+                          {/* 5. Action Buttons */}
+                          <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-200/60">
+                            <button
+                              type="button"
+                              onClick={() => setShowApproveForm(false)}
+                              className="px-3.5 py-2 text-xs text-slate-600 hover:text-slate-800 bg-white border border-slate-200 hover:border-slate-300 rounded-xl font-bold transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-4 py-2 text-xs text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Approve & Add to Payroll</span>
+                            </button>
+                          </div>
+                        </motion.form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Advance Requests */}
+      {activeSubTab === 'advances' && (
+        <div className="space-y-6" id="advances-tab-content">
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5 mb-5">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-extrabold text-slate-900 text-lg sm:text-xl">Salary Advance Requests</h3>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-indigo-500" /> Arranged by Time
+                  </span>
+                </div>
+                <p className="text-sm text-slate-500 mt-1">
+                  Sorted submissions with running balance checks.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setAdvanceViewMode('table')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                    advanceViewMode === 'table' ? 'bg-white text-indigo-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  <LayoutList className="w-3.5 h-3.5" /> Table
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdvanceViewMode('timeline')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                    advanceViewMode === 'timeline' ? 'bg-white text-indigo-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" /> Timeline
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Metrics */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+              <div className="bg-amber-50/60 border border-amber-200/80 rounded-xl p-4">
+                <span className="text-2xl font-black text-amber-950 block">{pendingAdvancesCount}</span>
+                <span className="text-xs font-medium text-amber-800">Pending Requests</span>
+              </div>
+              <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-xl p-4">
+                <span className="text-xs font-bold text-indigo-900 uppercase tracking-wider block">Latest</span>
+                <div className="text-sm font-extrabold text-slate-900 mt-1">
+                  {latestAdvance ? `$${latestAdvance.amount} (${latestAdvanceEmp?.name || 'Staff'})` : 'None'}
+                </div>
+              </div>
+              <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-4">
+                <span className="text-2xl font-black text-emerald-950 block">{formatCurrency(totalOfficeApprovedAdvances)}</span>
+                <span className="text-xs font-medium text-emerald-800">Total Approved</span>
+              </div>
+            </div>
+
+            {/* Advance Table */}
+            {sortedAndFilteredAdvances.length === 0 ? (
+              <div className="text-center py-10 text-slate-400 text-sm">No advance requests found.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse" id="advances-table-admin">
+                  <thead>
+                    <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-400 text-xs font-bold uppercase">
+                      <th className="py-3 px-4">Employee</th>
+                      <th className="py-3 px-4">Time & Date</th>
+                      <th className="py-3 px-4">Amount</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {sortedAndFilteredAdvances.map((adv) => {
+                      const emp = employees.find((e) => e.id === adv.employeeId);
+                      const { dateFormatted, timeFormatted } = formatAdvanceDateTime(adv.date, adv.time, adv.createdAt);
+                      return (
+                        <tr key={adv.id} className="hover:bg-slate-50/80 transition">
+                          <td className="py-3.5 px-4 font-bold text-slate-900">{emp?.name || 'Staff'}</td>
+                          <td className="py-3.5 px-4 text-xs">
+                            <span className="font-bold text-slate-800">{timeFormatted}</span>
+                            <span className="text-slate-400 block">{dateFormatted}</span>
+                          </td>
+                          <td className="py-3.5 px-4 font-extrabold text-slate-900">${adv.amount.toFixed(2)}</td>
+                          <td className="py-3.5 px-4">
+                            <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                              adv.status === 'approved'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : adv.status === 'rejected'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}>
+                              {adv.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            {!isBossView && adv.status === 'pending' ? (
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => onApproveAdvance(adv.id)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3 inline" /> Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onRejectAdvance(adv.id)}
+                                  className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg cursor-pointer"
+                                >
+                                  <X className="w-3 h-3 inline" /> Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400 italic">Closed</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: Auto-Absence Tracker */}
+      {activeSubTab === 'absences' && (
+        <div className="space-y-6" id="absences-tab-content">
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <div className="mb-6">
+              <h3 className="font-bold text-slate-900 text-lg">Automatic Absence Tracker</h3>
+              <p className="text-sm text-slate-500">Flags missing shifts on scheduled workdays.</p>
+            </div>
+            {autoAbsences.length === 0 ? (
+              <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
+                <p className="text-slate-700 font-semibold text-sm">Perfect Attendance</p>
+                <p className="text-slate-400 text-xs mt-1">No automatic absences detected.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse" id="auto-absences-table">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-400 text-[10px] font-bold uppercase">
+                      <th className="py-3 px-4">Employee</th>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Day</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {autoAbsences.map((alert, idx) => (
+                      <tr key={`${alert.employeeId}-${alert.date}-${idx}`} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 font-semibold text-slate-900">{alert.employeeName}</td>
+                        <td className="py-3.5 px-4 font-mono text-slate-700">{alert.date}</td>
+                        <td className="py-3.5 px-4 text-slate-600">{alert.dayOfWeek}</td>
+                        <td className="py-3.5 px-4 text-right">
+                          {!isBossView && (
+                            <button
+                              type="button"
+                              onClick={() => onAddUnauthorizedAbsence(alert.employeeId, alert.date)}
+                              className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg cursor-pointer"
+                            >
+                              Log Unauthorized
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: Communications */}
+      {activeSubTab === 'communications' && (
+        <div className="space-y-6" id="admin-communications-tab-content">
+          <MessagingCenter
+            currentUser={currentUser || {
+              id: isBossView ? 'boss-1' : 'mgr-1',
+              name: isBossView ? 'Arthur Sterling (CEO)' : 'Operations Manager',
+              email: isBossView ? 'boss@chronospay.com' : 'manager@chronospay.com',
+              role: isBossView ? 'boss' : 'manager',
+            }}
+            messages={messages}
+            onSendMessage={onSendMessage || (() => {})}
+            onMarkRead={onMarkMessagesRead}
+            employees={employees}
+            initialTargetEmployeeId={targetCommsEmployeeId}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

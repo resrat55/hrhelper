@@ -1,0 +1,6 @@
+{
+  "name": "Office Attendance & Salary System",
+  "description": "An attendance logging and salary calculation system with Employee and Manager views.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

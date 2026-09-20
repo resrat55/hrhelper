@@ -1,0 +1,85 @@
+export type ShiftType = 'Day' | 'Night';
+export type UserRole = 'manager' | 'employee' | 'boss';
+
+export interface AssignedManager {
+  id: string;
+  email: string;
+  name?: string;
+  assignedAt: string;
+  assignedBy: string;
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  employeeId?: string;
+}
+
+export type MessageCategory = 'directive' | 'inquiry' | 'payroll' | 'urgent' | 'general' | 'leave';
+
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'boss' | 'manager' | 'employee';
+  recipientRole: 'manager' | 'boss' | 'employee';
+  recipientId?: string;
+  subject: string;
+  content: string;
+  createdAt: string;
+  read: boolean;
+  category: MessageCategory;
+  replyToId?: string;
+}
+
+export interface EmployeeNotification {
+  id: string;
+  type: 'warning' | 'absence' | 'advance' | 'system';
+  title: string;
+  message: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface Employee {
+  id: string;
+  name: string;
+  email: string;
+  password?: string;
+  hourlyRate: number;
+  nightBonus: number; // flat extra per night shift
+  warnings: string[]; // warnings/messages sent by admin
+  unauthorizedAbsences: string[]; // dates of unauthorized absences e.g. "YYYY-MM-DD"
+  notifications?: EmployeeNotification[]; // dynamic notifications tracked with read/unread state
+  seenNotificationIds?: string[];
+  createdAt: string;
+  daysOff: string[]; // e.g. ["Saturday", "Sunday"]
+  isApproved: boolean; // false for pending registrations
+  employeeType?: 'part-time' | 'full-time';
+  fixedSalary?: number; // fixed monthly salary for full-time employee
+  dutyStartTime?: string; // fixed duty start time e.g. "09:00"
+  dutyEndTime?: string; // fixed duty end time e.g. "18:00"
+}
+
+export interface Attendance {
+  id: string;
+  employeeId: string;
+  date: string; // "YYYY-MM-DD"
+  clockIn: string; // "HH:MM" (24-hour format)
+  clockOut: string; // "HH:MM" (24-hour format)
+  shiftType: ShiftType;
+  hoursWorked: number;
+  isLate?: boolean;
+}
+
+export interface AdvanceRequest {
+  id: string;
+  employeeId: string;
+  amount: number;
+  status: 'pending' | 'approved' | 'rejected';
+  date: string; // "YYYY-MM-DD"
+  time?: string; // e.g. "10:45 AM"
+  createdAt?: string; // ISO timestamp string e.g. "2026-07-12T10:45:00Z"
+}

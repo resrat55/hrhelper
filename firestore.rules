@@ -1,0 +1,116 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return request.auth != null && (
+        request.auth.token.email == 'proyocollection@gmail.com' ||
+        request.auth.token.email == 'manager@chronospay.com' ||
+        request.auth.token.email == 'boss@chronospay.com'
+      );
+    }
+
+    // Test connection document for connectivity check
+    match /test/{testId} {
+      allow read, write: if isValidId(testId);
+    }
+
+    // Managers collection (assigned by executive boss)
+    match /managers/{managerId} {
+      allow read: if true;
+      allow create, update: if isValidId(managerId)
+        && incoming().id == managerId
+        && incoming().email is string;
+      allow delete: if isValidId(managerId);
+    }
+
+    // Employees collection
+    match /employees/{employeeId} {
+      allow read: if true;
+      allow create: if isValidId(employeeId)
+        && incoming().id == employeeId
+        && incoming().name is string
+        && incoming().name.size() <= 100
+        && incoming().email is string
+        && incoming().email.size() <= 120
+        && incoming().hourlyRate is number
+        && incoming().nightBonus is number;
+      allow update: if isValidId(employeeId)
+        && incoming().id == employeeId
+        && incoming().name is string
+        && incoming().name.size() <= 100;
+      allow delete: if isValidId(employeeId);
+    }
+
+    // Attendance records
+    match /attendance/{attendanceId} {
+      allow read: if true;
+      allow create: if isValidId(attendanceId)
+        && incoming().id == attendanceId
+        && incoming().employeeId is string
+        && incoming().employeeId.size() <= 128
+        && incoming().date is string
+        && incoming().date.size() <= 20
+        && incoming().clockIn is string
+        && incoming().clockIn.size() <= 10
+        && incoming().clockOut is string
+        && incoming().clockOut.size() <= 10
+        && incoming().hoursWorked is number;
+      allow update: if isValidId(attendanceId)
+        && incoming().id == attendanceId
+        && incoming().hoursWorked is number;
+      allow delete: if isValidId(attendanceId);
+    }
+
+    // Advance requests
+    match /advances/{advanceId} {
+      allow read: if true;
+      allow create: if isValidId(advanceId)
+        && incoming().id == advanceId
+        && incoming().employeeId is string
+        && incoming().employeeId.size() <= 128
+        && incoming().amount is number
+        && incoming().amount >= 0
+        && incoming().status in ['pending', 'approved', 'rejected'];
+      allow update: if isValidId(advanceId)
+        && incoming().id == advanceId
+        && incoming().amount is number
+        && incoming().status in ['pending', 'approved', 'rejected'];
+      allow delete: if isValidId(advanceId);
+    }
+
+    // Direct Messages
+    match /messages/{messageId} {
+      allow read: if true;
+      allow create: if isValidId(messageId)
+        && incoming().id == messageId
+        && incoming().senderId is string
+        && incoming().senderId.size() <= 128
+        && incoming().subject is string
+        && incoming().subject.size() <= 200
+        && incoming().content is string
+        && incoming().content.size() <= 2000;
+      allow update: if isValidId(messageId)
+        && incoming().id == messageId;
+      allow delete: if isValidId(messageId);
+    }
+  }
+}

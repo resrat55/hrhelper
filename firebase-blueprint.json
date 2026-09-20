@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "Employee": {
+      "title": "Employee",
+      "description": "Employee profile and compensation configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 120 },
+        "password": { "type": "string", "maxLength": 120 },
+        "hourlyRate": { "type": "number" },
+        "nightBonus": { "type": "number" },
+        "fixedSalary": { "type": "number" },
+        "employeeType": { "type": "string", "enum": ["part-time", "full-time"] },
+        "isApproved": { "type": "boolean" },
+        "dutyStartTime": { "type": "string", "maxLength": 10 },
+        "dutyEndTime": { "type": "string", "maxLength": 10 },
+        "daysOff": { "type": "array" },
+        "warnings": { "type": "array" },
+        "unauthorizedAbsences": { "type": "array" },
+        "notifications": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "name", "email", "hourlyRate", "nightBonus", "employeeType", "isApproved"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Shift attendance log and hours worked",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 20 },
+        "clockIn": { "type": "string", "maxLength": 10 },
+        "clockOut": { "type": "string", "maxLength": 10 },
+        "shiftType": { "type": "string", "enum": ["Day", "Night"] },
+        "hoursWorked": { "type": "number" }
+      },
+      "required": ["id", "employeeId", "date", "clockIn", "clockOut", "shiftType", "hoursWorked"]
+    },
+    "AdvanceRequest": {
+      "title": "AdvanceRequest",
+      "description": "Salary advance payment request and approval status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "rejectionReason": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "employeeId", "amount", "status", "date"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Internal communication between Boss, Manager, and Staff",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["boss", "manager", "employee"] },
+        "recipientRole": { "type": "string", "enum": ["boss", "manager", "employee"] },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "read": { "type": "boolean" },
+        "category": { "type": "string", "maxLength": 50 },
+        "replyToId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "senderId", "senderName", "senderRole", "recipientRole", "subject", "content", "createdAt"]
+    },
+    "TestConnection": {
+      "title": "TestConnection",
+      "description": "Ping document for verifying Firestore server connectivity",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 50 },
+        "timestamp": { "type": "string", "maxLength": 50 }
+      }
+    },
+    "AssignedManager": {
+      "title": "AssignedManager",
+      "description": "Operations managers assigned by the executive boss",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 100 },
+        "assignedAt": { "type": "string", "maxLength": 50 },
+        "assignedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "email", "assignedAt", "assignedBy"]
+    }
+  },
+  "firestore": {
+    "/managers/{managerId}": {
+      "schema": "AssignedManager",
+      "description": "Operations managers assigned by email by executive boss"
+    },
+    "/employees/{employeeId}": {
+      "schema": "Employee",
+      "description": "Registered employee records and account status"
+    },
+    "/attendance/{attendanceId}": {
+      "schema": "Attendance",
+      "description": "Daily shift clock-in and clock-out logs"
+    },
+    "/advances/{advanceId}": {
+      "schema": "AdvanceRequest",
+      "description": "Salary advance applications and review states"
+    },
+    "/messages/{messageId}": {
+      "schema": "DirectMessage",
+      "description": "Executive directives and staff messages"
+    },
+    "/test/{testId}": {
+      "schema": "TestConnection",
+      "description": "Diagnostic document to test connectivity"
+    }
+  }
+}
