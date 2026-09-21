@@ -152,7 +152,10 @@ export async function deleteManagerFromDb(managerId: string): Promise<void> {
 export async function syncEmployeeToDb(employee: Employee): Promise<void> {
   const path = `${COLLECTIONS.EMPLOYEES}/${employee.id}`;
   try {
-    await setDoc(doc(db, COLLECTIONS.EMPLOYEES, employee.id), employee, { merge: true });
+    // এটি অবজেক্ট থেকে যেকোনো undefined প্রপার্টি অটোমেটিকভাবে রিমুভ করে দেবে
+    const safeEmployeeData = JSON.parse(JSON.stringify(employee));
+    
+    await setDoc(doc(db, COLLECTIONS.EMPLOYEES, employee.id), safeEmployeeData, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

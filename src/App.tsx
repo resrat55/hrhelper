@@ -369,61 +369,53 @@ export default function App() {
     dutyEndTime: string = '18:00'
   ) => {
     const safeName = name?.trim() || 'Staff Member';
-    const defaultEmail = email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`;
-    const defaultPassword = password || 'password123';
+    const isFull = employeeType === 'full-time';
+    
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
       name: safeName,
-      email: defaultEmail,
-      password: defaultPassword,
+      email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
+      password: password || 'password123',
       hourlyRate,
       nightBonus,
-      warnings: ['Welcome to your personal workspace! Log shifts and file advance requests here.'],
+      warnings: ['Welcome to your personal workspace!'],
       unauthorizedAbsences: [],
       createdAt: new Date().toISOString().split('T')[0],
       daysOff,
       isApproved: true,
       employeeType,
-      fixedSalary,
-      dutyStartTime: employeeType === 'full-time' ? dutyStartTime : undefined,
-      dutyEndTime: employeeType === 'full-time' ? dutyEndTime : undefined,
+      fixedSalary: isFull ? fixedSalary : 0,
+      // পার্ট-টাইমের জন্য টাইম ফিল্ডে এম্টি স্ট্রিং বা ডিফল্ট ভ্যালু দিতে হবে, কোনোভাবেই যেন undefined না হয়
+      dutyStartTime: isFull ? (dutyStartTime || '09:00') : '',
+      dutyEndTime: isFull ? (dutyEndTime || '18:00') : '',
     };
     setEmployees((prev) => [...prev, newEmp]);
-    syncEmployeeToDb(newEmp).catch((err) => console.error('Failed to sync employee to Firestore:', err));
-    if (!selectedEmployeeId) {
-      setSelectedEmployeeId(newEmp.id);
-    }
+    syncEmployeeToDb(newEmp).catch(console.error);
+    if (!selectedEmployeeId) setSelectedEmployeeId(newEmp.id);
   };
 
   // 1b. Register Employee (Pending Request)
-  const handleRegisterEmployee = (
-    name: string,
-    email?: string,
-    password?: string,
-    employeeType: 'part-time' | 'full-time' = 'part-time'
-  ) => {
+  const handleRegisterEmployee = (name: string, email?: string, password?: string) => {
     const safeName = name?.trim() || 'Staff Member';
-    const defaultEmail = email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`;
-    const defaultPassword = password || 'password123';
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
       name: safeName,
-      email: defaultEmail,
-      password: defaultPassword,
+      email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
+      password: password || 'password123',
       hourlyRate: 0,
       nightBonus: 0,
-      warnings: ['Your account has been registered. Please wait for the Manager to configure your pay rates, duty schedule, and approve your account.'],
+      warnings: ['Your account has been registered. Please wait for the Manager to approve.'],
       unauthorizedAbsences: [],
       createdAt: new Date().toISOString().split('T')[0],
-      daysOff: employeeType === 'full-time' ? ['Sunday'] : ['Saturday', 'Sunday'],
+      daysOff: ['Saturday', 'Sunday'],
       isApproved: false,
-      employeeType,
+      employeeType: 'part-time',
       fixedSalary: 0,
-      dutyStartTime: '09:00',
-      dutyEndTime: '18:00',
+      dutyStartTime: '', // পার্ট-টাইমের ক্ষেত্রে ফাঁকা স্ট্রিং
+      dutyEndTime: '',   // পার্ট-টাইমের ক্ষেত্রে ফাঁকা স্ট্রিং
     };
     setEmployees((prev) => [...prev, newEmp]);
-    syncEmployeeToDb(newEmp).catch((err) => console.error('Failed to sync registered employee to Firestore:', err));
+    syncEmployeeToDb(newEmp).catch(console.error);
     setSelectedEmployeeId(newEmp.id);
   };
 

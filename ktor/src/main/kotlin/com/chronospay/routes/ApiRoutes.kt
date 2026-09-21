@@ -16,6 +16,9 @@ private val attendanceStore = mutableListOf<Attendance>()
 private val advanceStore = mutableListOf<AdvanceRequest>()
 private val managerStore = mutableListOf<AssignedManager>()
 
+
+import java.util.UUID
+import io.ktor.server.plugins.BadRequestException
 fun Route.apiRoutes() {
 
     route("/api") {
@@ -42,7 +45,11 @@ fun Route.apiRoutes() {
         }
 
         // Employee Management Routes
-        route("/employees") {
+        import java.util.UUID
+import io.ktor.server.plugins.BadRequestException
+
+// Inside apiRoutes() -> route("/api") -> route("/employees")
+route("/employees") {
             get {
                 call.respond(employeesStore)
             }
