@@ -61,6 +61,7 @@ export interface Employee {
   fixedSalary?: number; // fixed monthly salary for full-time employee
   dutyStartTime?: string; // fixed duty start time e.g. "09:00"
   dutyEndTime?: string; // fixed duty end time e.g. "18:00"
+  status?: 'active' | 'suspended'; // 'active' (running) or 'suspended' staff
 }
 
 export interface Attendance {

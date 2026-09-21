@@ -32,7 +32,10 @@ import {
   deleteEmployeeFromDb,
   syncAttendanceToDb,
   deleteAttendanceFromDb,
+  deleteAttendancesByEmployeeIdFromDb,
   syncAdvanceToDb,
+  deleteAdvanceFromDb,
+  deleteAdvancesByEmployeeIdFromDb,
   syncMessageToDb,
   syncManagerToDb,
   deleteManagerFromDb,
@@ -354,6 +357,27 @@ export default function App() {
     }
   }, [employees, selectedEmployeeId]);
 
+  // Clean up any lingering attendances or advances belonging to deleted employees
+  useEffect(() => {
+    if (employees.length > 0) {
+      const validEmpIds = new Set(employees.map((e) => e.id));
+      const orphanedAtts = attendances.filter((a) => !validEmpIds.has(a.employeeId));
+      if (orphanedAtts.length > 0) {
+        setAttendances((prev) => prev.filter((a) => validEmpIds.has(a.employeeId)));
+        orphanedAtts.forEach((orph) => {
+          deleteAttendanceFromDb(orph.id).catch(() => {});
+        });
+      }
+      const orphanedAdvs = advances.filter((ad) => !validEmpIds.has(ad.employeeId));
+      if (orphanedAdvs.length > 0) {
+        setAdvances((prev) => prev.filter((ad) => validEmpIds.has(ad.employeeId)));
+        orphanedAdvs.forEach((orph) => {
+          deleteAdvanceFromDb(orph.id).catch(() => {});
+        });
+      }
+    }
+  }, [employees, attendances, advances]);
+
   // --- ACTIONS ---
   // 1. Add Employee
   const handleAddEmployee = (
@@ -456,12 +480,26 @@ export default function App() {
     });
   };
 
-  // 2. Delete Employee
+  // 2. Delete Employee (subtracts their shifts & purges attendances/advances from DB and state)
   const handleDeleteEmployee = (id: string) => {
     setEmployees((prev) => prev.filter((e) => e.id !== id));
     setAttendances((prev) => prev.filter((a) => a.employeeId !== id));
     setAdvances((prev) => prev.filter((ad) => ad.employeeId !== id));
     deleteEmployeeFromDb(id).catch(console.error);
+    deleteAttendancesByEmployeeIdFromDb(id).catch(console.error);
+    deleteAdvancesByEmployeeIdFromDb(id).catch(console.error);
+  };
+
+  // 2b. Toggle Employee Status (Running / Active vs Suspended)
+  const handleToggleEmployeeStatus = (id: string, newStatus: 'active' | 'suspended') => {
+    setEmployees((prev) => {
+      const updated = prev.map((emp) =>
+        emp.id === id ? { ...emp, status: newStatus } : emp
+      );
+      const target = updated.find((emp) => emp.id === id);
+      if (target) syncEmployeeToDb(target).catch(console.error);
+      return updated;
+    });
   };
 
   // 3. Update Rates
@@ -942,26 +980,34 @@ export default function App() {
 
           {/* Header Controls & Sign Out */}
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end" id="auth-header-controls">
-            {backendApiStatus === 'connected' && (
-              <div
-                id="backend-api-live-badge"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-bold"
-                title="Full-Stack Backend API (/api/*) connected and responsive"
-              >
-                <Server className="w-3 h-3 text-blue-600" />
-                <span>Backend Connected</span>
-              </div>
-            )}
-            {isDbLive && (
-              <div
-                id="firestore-live-badge"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold"
-                title="Firebase Firestore real-time database is synced"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Firestore Live</span>
-              </div>
-            )}
+            {(backendApiStatus === 'connected' || isDbLive) && (
+  <div
+    id="system-status-badge"
+    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold"
+    title="System status"
+  >
+    {/* Backend API Indicator */}
+    {backendApiStatus === 'connected' && (
+      <div className="flex items-center gap-1" title="API Connected">
+        <Server className="w-3 h-3 text-emerald-600" />
+        
+      </div>
+    )}
+
+    {/* Divider (shown only when both are connected) */}
+    {backendApiStatus === 'connected' && isDbLive && (
+      <span className="text-emerald-300">•</span>
+    )}
+
+    {/* Database Indicator */}
+    {isDbLive && (
+      <div className="flex items-center gap-1" title="Firestore Database Live">
+        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        
+      </div>
+    )}
+  </div>
+)}
             <button
               type="button"
               id="sign-out-button"
@@ -1040,7 +1086,7 @@ export default function App() {
               exit={{ opacity: 0, y: -15 }}
               transition={{ duration: 0.18 }}
             >
-              {/* Manager/Boss Introduction Banner */}
+              {/* Manager/Boss Introduction Banner 
               <div className="mb-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
@@ -1067,7 +1113,7 @@ export default function App() {
                     </>
                   )}
                 </div>
-              </div>
+              </div>*/}
 
               {/* Component Workspace */}
               <AdminView
@@ -1094,6 +1140,7 @@ export default function App() {
                 onClearWarning={handleClearWarning}
                 onResetToDefaults={handleResetToDefaults}
                 onToggleLate={handleToggleLate}
+                onToggleEmployeeStatus={handleToggleEmployeeStatus}
               />
             </motion.div>
           )}

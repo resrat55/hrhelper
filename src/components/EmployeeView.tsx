@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   User,
@@ -24,6 +24,9 @@ import {
   Mail,
   ShieldCheck,
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  PauseCircle,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, EmployeeNotification, AuthUser, DirectMessage, MessageCategory } from '../types';
 import MessagingCenter from './MessagingCenter';
@@ -160,13 +163,82 @@ export default function EmployeeView({
     );
   }
 
-  const stats = calculateEmployeeSalary(employee, attendances, advances);
-  const employeeAttendances = attendances
-    .filter((a) => a.employeeId === employee.id)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  const employeeAdvances = advances
-    .filter((a) => a.employeeId === employee.id)
-    .sort((a, b) => getAdvanceTimestamp(b) - getAdvanceTimestamp(a));
+  const formatMonthDisplay = (monthKey: string): string => {
+    if (monthKey === 'all') return 'All Months (Cumulative)';
+    const parts = monthKey.split('-');
+    if (parts.length < 2) return monthKey;
+    const year = parseInt(parts[0], 10);
+    const monthIdx = parseInt(parts[1], 10) - 1;
+    const monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    if (!isNaN(year) && monthIdx >= 0 && monthIdx < 12) {
+      return `${monthNames[monthIdx]} ${year}`;
+    }
+    return monthKey;
+  };
+
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+  // All attendances and advances for this employee
+  const allEmpAttendances = useMemo(
+    () => attendances.filter((a) => a.employeeId === employee.id),
+    [attendances, employee.id]
+  );
+  const allEmpAdvances = useMemo(
+    () => advances.filter((a) => a.employeeId === employee.id),
+    [advances, employee.id]
+  );
+
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    set.add(currentMonthKey);
+    set.add('2026-07');
+    allEmpAttendances.forEach((a) => {
+      if (a.date && a.date.length >= 7) set.add(a.date.slice(0, 7));
+    });
+    allEmpAdvances.forEach((ad) => {
+      if (ad.date && ad.date.length >= 7) set.add(ad.date.slice(0, 7));
+    });
+    return Array.from(set).sort().reverse();
+  }, [currentMonthKey, allEmpAttendances, allEmpAdvances]);
+
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+
+  const currentMonthIndex = availableMonths.indexOf(selectedMonth);
+  const canGoNext = selectedMonth !== 'all' && currentMonthIndex > 0;
+  const canGoPrev =
+    selectedMonth !== 'all' && currentMonthIndex >= 0 && currentMonthIndex < availableMonths.length - 1;
+
+  const goToNextMonth = () => {
+    if (canGoNext) setSelectedMonth(availableMonths[currentMonthIndex - 1]);
+  };
+  const goToPreviousMonth = () => {
+    if (canGoPrev) setSelectedMonth(availableMonths[currentMonthIndex + 1]);
+  };
+
+  const monthAttendances = useMemo(() => {
+    if (selectedMonth === 'all') return allEmpAttendances;
+    return allEmpAttendances.filter((a) => a.date.startsWith(selectedMonth));
+  }, [allEmpAttendances, selectedMonth]);
+
+  const monthAdvances = useMemo(() => {
+    if (selectedMonth === 'all') return allEmpAdvances;
+    return allEmpAdvances.filter((a) => a.date.startsWith(selectedMonth));
+  }, [allEmpAdvances, selectedMonth]);
+
+  const stats = calculateEmployeeSalary(employee, monthAttendances, monthAdvances);
+  const employeeAttendances = useMemo(
+    () => [...monthAttendances].sort((a, b) => b.date.localeCompare(a.date)),
+    [monthAttendances]
+  );
+  const employeeAdvances = useMemo(
+    () => [...monthAdvances].sort((a, b) => getAdvanceTimestamp(b) - getAdvanceTimestamp(a)),
+    [monthAdvances]
+  );
+
+  const isSuspended = employee.status === 'suspended';
 
   const liveShiftTypeAdd = detectShiftType(addClockIn, addClockOut);
   const liveHoursAdd = calculateHoursWorked(addClockIn, addClockOut);
@@ -175,6 +247,10 @@ export default function EmployeeView({
 
   const handleAddAttendanceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSuspended) {
+      alert('Your account is currently suspended. Shift logging is disabled.');
+      return;
+    }
     if (addDate && addClockIn && addClockOut) {
       onAddAttendance(employee.id, addDate, addClockIn, addClockOut);
       setShowAddModal(false);
@@ -184,6 +260,7 @@ export default function EmployeeView({
   };
 
   const handleEditClick = (att: Attendance) => {
+    if (isSuspended) return;
     setShowEditModal(att);
     setEditDate(att.date);
     setEditClockIn(att.clockIn);
@@ -192,6 +269,7 @@ export default function EmployeeView({
 
   const handleEditAttendanceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSuspended) return;
     if (showEditModal && editDate && editClockIn && editClockOut) {
       onEditAttendance(showEditModal.id, editDate, editClockIn, editClockOut);
       setShowEditModal(null);
@@ -200,6 +278,10 @@ export default function EmployeeView({
 
   const handleAdvanceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSuspended) {
+      alert('Your account is currently suspended. Advance requests are disabled.');
+      return;
+    }
     const amount = parseFloat(advanceAmount);
     if (!isNaN(amount) && amount > 0) {
       onAddAdvanceRequest(employee.id, amount);
@@ -352,6 +434,96 @@ export default function EmployeeView({
         </div>
       ) : (
         <>
+          {/* Suspended Notice Banner */}
+          {employee.status === 'suspended' && (
+            <div className="bg-amber-50 border border-amber-300 p-4 rounded-2xl flex items-start sm:items-center gap-3 text-amber-900 shadow-2xs" id="employee-suspended-banner">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 text-amber-700">
+                <PauseCircle className="w-6 h-6" />
+              </div>
+              <div className="flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-amber-900">Account Suspended</span>
+                  <span className="text-[10px] font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">Read-Only Archive</span>
+                </div>
+                <p className="text-xs text-amber-800 mt-0.5 font-medium">
+                  Your staff account has been suspended by management. Shift logging and advance requests are restricted. Your previous month records, wages, and shift history remain preserved for your review below.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Month Selector for Employee Historical Viewing */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4" id="employee-month-selector">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+                <Calendar className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  Payroll & Shift Period
+                </div>
+                <div className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <span>{formatMonthDisplay(selectedMonth)}</span>
+                  {selectedMonth === currentMonthKey && (
+                    <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      Current Month
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                id="emp-prev-month-btn"
+                onClick={goToPreviousMonth}
+                disabled={!canGoPrev}
+                className="px-3 py-2 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                title="View previous month history"
+              >
+                <ChevronLeft className="w-4 h-4" /> Prev Month
+              </button>
+
+              <select
+                id="emp-month-dropdown"
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                aria-label="Select historical month"
+                className="px-3.5 py-2 bg-white text-slate-800 border border-slate-200 rounded-xl text-xs font-extrabold outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs"
+              >
+                {availableMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthDisplay(m)}
+                  </option>
+                ))}
+                <option value="all">All Months (Cumulative)</option>
+              </select>
+
+              <button
+                type="button"
+                id="emp-next-month-btn"
+                onClick={goToNextMonth}
+                disabled={!canGoNext}
+                className="px-3 py-2 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                title="View next month history"
+              >
+                Next Month <ChevronRight className="w-4 h-4" />
+              </button>
+
+              {selectedMonth !== currentMonthKey && (
+                <button
+                  type="button"
+                  id="emp-jump-current-month-btn"
+                  onClick={() => setSelectedMonth(currentMonthKey)}
+                  className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-2xs"
+                >
+                  Jump to Current
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Core Financial & Attendance Stats Dashboard */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6" id="stats-dashboard-grid">
             {/* Card 1: Running Salary */}
@@ -616,16 +788,30 @@ export default function EmployeeView({
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200" id="attendance-tab-content">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
                 <div>
-                  <h3 className="font-bold text-slate-900 text-lg">My Attendance & Shift Logs</h3>
-                  <p className="text-sm text-slate-500">Record, review, and manage your daily worked hours</p>
+                  <h3 className="font-bold text-slate-900 text-lg">
+                    My Attendance & Shift Logs
+                  </h3>
+                  <p className="text-sm text-slate-500">
+                    Showing {formatMonthDisplay(selectedMonth)} • {employeeAttendances.length} shift(s) logged
+                  </p>
                 </div>
                 <button
                   type="button"
                   id="log-shift-button"
-                  onClick={() => setShowAddModal(true)}
-                  className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  disabled={isSuspended}
+                  onClick={() => {
+                    if (isSuspended) return;
+                    setShowAddModal(true);
+                  }}
+                  className={`w-full sm:w-auto text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 ${
+                    isSuspended
+                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                      : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
+                  }`}
+                  title={isSuspended ? 'Logging restricted while suspended' : 'Log New Shift'}
                 >
-                  <Plus className="w-4 h-4" /> Log New Shift
+                  <Plus className="w-4 h-4" />
+                  {isSuspended ? 'Logging Disabled (Suspended)' : 'Log New Shift'}
                 </button>
               </div>
 
@@ -910,9 +1096,15 @@ export default function EmployeeView({
                     <button
                       type="submit"
                       id="request-advance-button"
-                      className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                      disabled={isSuspended}
+                      className={`w-full text-xs font-bold py-2.5 rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 ${
+                        isSuspended
+                          ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                          : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
+                      }`}
                     >
-                      <Send className="w-3.5 h-3.5" /> Submit Advance Request
+                      <Send className="w-3.5 h-3.5" />
+                      {isSuspended ? 'Advances Disabled (Suspended)' : 'Submit Advance Request'}
                     </button>
                   </form>
 
@@ -1174,10 +1366,10 @@ export default function EmployeeView({
                       onChange={(e) => setAddDate(e.target.value)}
                       required
                     />
-                    <p className="text-[11px] text-indigo-600 mt-1 font-semibold flex items-start gap-1">
+                    {/*notification for attendence <p className="text-[11px] text-indigo-600 mt-1 font-semibold flex items-start gap-1">
                       <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-indigo-500" />
                       <span>Use the <strong>check-in / starting date</strong>. If the shift crosses midnight (e.g. Saturday 9:00 PM to Sunday 3:00 AM), set this to Saturday.</span>
-                    </p>
+                    </p>*/}
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">

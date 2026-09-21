@@ -17,6 +17,8 @@ import {
   getDocFromServer,
   getDocs,
   writeBatch,
+  query,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager } from './types';
@@ -188,6 +190,17 @@ export async function deleteAttendanceFromDb(attendanceId: string): Promise<void
   }
 }
 
+export async function deleteAttendancesByEmployeeIdFromDb(employeeId: string): Promise<void> {
+  try {
+    const q = query(collection(db, COLLECTIONS.ATTENDANCE), where('employeeId', '==', employeeId));
+    const snap = await getDocs(q);
+    const promises = snap.docs.map((docSnap) => deleteDoc(docSnap.ref));
+    await Promise.all(promises);
+  } catch (err) {
+    console.error(`Failed to delete attendances for employee ${employeeId}:`, err);
+  }
+}
+
 export async function syncAdvanceToDb(advance: AdvanceRequest): Promise<void> {
   const path = `${COLLECTIONS.ADVANCES}/${advance.id}`;
   try {
@@ -203,6 +216,17 @@ export async function deleteAdvanceFromDb(advanceId: string): Promise<void> {
     await deleteDoc(doc(db, COLLECTIONS.ADVANCES, advanceId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteAdvancesByEmployeeIdFromDb(employeeId: string): Promise<void> {
+  try {
+    const q = query(collection(db, COLLECTIONS.ADVANCES), where('employeeId', '==', employeeId));
+    const snap = await getDocs(q);
+    const promises = snap.docs.map((docSnap) => deleteDoc(docSnap.ref));
+    await Promise.all(promises);
+  } catch (err) {
+    console.error(`Failed to delete advances for employee ${employeeId}:`, err);
   }
 }
 

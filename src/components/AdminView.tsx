@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Users,
@@ -13,11 +13,14 @@ import {
   Calendar,
   Sliders,
   ChevronRight,
+  ChevronLeft,
   TrendingDown,
   Percent,
   Search,
   CalendarX,
   CheckCircle2,
+  CheckCircle,
+  PauseCircle,
   Lock,
   Crown,
   Send,
@@ -101,6 +104,7 @@ interface AdminViewProps {
   onClearWarning: (employeeId: string, index: number) => void;
   onResetToDefaults: () => void;
   onToggleLate?: (id: string) => void;
+  onToggleEmployeeStatus?: (id: string, newStatus: 'active' | 'suspended') => void;
   managers?: AssignedManager[];
   onAssignManager?: (email: string, name?: string) => void;
   onRemoveManager?: (managerId: string) => void;
@@ -128,6 +132,7 @@ export default function AdminView({
   onClearWarning,
   onResetToDefaults,
   onToggleLate,
+  onToggleEmployeeStatus,
   onAssignManager,
   onRemoveManager,
 }: AdminViewProps) {
@@ -228,11 +233,119 @@ export default function AdminView({
     }
   }, [activeEmployees, selectedEmpId]);
 
+  // Helper to format YYYY-MM to e.g. "September 2026"
+  const formatMonthDisplay = (monthKey: string): string => {
+    if (monthKey === 'all') return 'All Months (Cumulative)';
+    const parts = monthKey.split('-');
+    if (parts.length < 2) return monthKey;
+    const year = parseInt(parts[0], 10);
+    const monthIdx = parseInt(parts[1], 10) - 1;
+    const monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    if (!isNaN(year) && monthIdx >= 0 && monthIdx < 12) {
+      return `${monthNames[monthIdx]} ${year}`;
+    }
+    return monthKey;
+  };
+
+  // Staff Directory status filter: 'all' | 'running' | 'suspended'
+  const [staffStatusFilter, setStaffStatusFilter] = useState<'all' | 'running' | 'suspended'>('all');
+
+  // Strict validation: exclude any attendances or advances belonging to deleted employees
+  const existingEmployeeMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
+  const validAttendances = useMemo(
+    () => attendances.filter((a) => existingEmployeeMap.has(a.employeeId)),
+    [attendances, existingEmployeeMap]
+  );
+  const validAdvances = useMemo(
+    () => advances.filter((ad) => existingEmployeeMap.has(ad.employeeId)),
+    [advances, existingEmployeeMap]
+  );
+
+  // Classify active employees into Running (Active) vs Suspended
+  const runningEmployees = useMemo(
+    () => activeEmployees.filter((e) => (e.status || 'active') !== 'suspended'),
+    [activeEmployees]
+  );
+  const suspendedEmployees = useMemo(
+    () => activeEmployees.filter((e) => e.status === 'suspended'),
+    [activeEmployees]
+  );
+  const runningEmployeeIds = useMemo(
+    () => new Set(runningEmployees.map((e) => e.id)),
+    [runningEmployees]
+  );
+  const suspendedEmployeeIds = useMemo(
+    () => new Set(suspendedEmployees.map((e) => e.id)),
+    [suspendedEmployees]
+  );
+
+  // Month navigation & storage
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    set.add(currentMonthKey);
+    // Add demo month if records exist
+    set.add('2026-07');
+    validAttendances.forEach((a) => {
+      if (a.date && a.date.length >= 7) set.add(a.date.slice(0, 7));
+    });
+    validAdvances.forEach((ad) => {
+      if (ad.date && ad.date.length >= 7) set.add(ad.date.slice(0, 7));
+    });
+    return Array.from(set).sort().reverse();
+  }, [currentMonthKey, validAttendances, validAdvances]);
+
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    // Default to current month or latest available month
+    const cur = new Date().toISOString().slice(0, 7);
+    return cur;
+  });
+
+  const monthAttendances = useMemo(() => {
+    if (selectedMonth === 'all') return validAttendances;
+    return validAttendances.filter((a) => a.date.startsWith(selectedMonth));
+  }, [validAttendances, selectedMonth]);
+
+  const monthAdvances = useMemo(() => {
+    if (selectedMonth === 'all') return validAdvances;
+    return validAdvances.filter((ad) => ad.date.startsWith(selectedMonth));
+  }, [validAdvances, selectedMonth]);
+
+  const currentMonthIndex = availableMonths.indexOf(selectedMonth);
+  const canGoNext = selectedMonth !== 'all' && currentMonthIndex > 0;
+  const canGoPrev =
+    selectedMonth !== 'all' && currentMonthIndex >= 0 && currentMonthIndex < availableMonths.length - 1;
+
+  const goToNextMonth = () => {
+    if (canGoNext) setSelectedMonth(availableMonths[currentMonthIndex - 1]);
+  };
+  const goToPreviousMonth = () => {
+    if (canGoPrev) setSelectedMonth(availableMonths[currentMonthIndex + 1]);
+  };
+
   // Office Overview KPIs
   const totalEmployees = activeEmployees.length;
-  const totalShiftsLogged = attendances.length;
-  const employeesWorkingToday = activeEmployees.filter((emp) =>
-    attendances.some((att) => att.employeeId === emp.id && att.date === '2026-07-12')
+
+  // Running employee shift count vs Suspended employee shift count
+  const runningShiftsCount = useMemo(
+    () => monthAttendances.filter((a) => runningEmployeeIds.has(a.employeeId)).length,
+    [monthAttendances, runningEmployeeIds]
+  );
+  const suspendedShiftsCount = useMemo(
+    () => monthAttendances.filter((a) => suspendedEmployeeIds.has(a.employeeId)).length,
+    [monthAttendances, suspendedEmployeeIds]
+  );
+  // Total valid shifts logged in the selected month (deleted employees are completely excluded!)
+  const totalShiftsLogged = runningShiftsCount + suspendedShiftsCount;
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  const employeesWorkingToday = runningEmployees.filter((emp) =>
+    validAttendances.some(
+      (att) => att.employeeId === emp.id && (att.date === todayStr || att.date === '2026-07-12')
+    )
   );
   const workingTodayCount = employeesWorkingToday.length;
 
@@ -241,7 +354,7 @@ export default function AdminView({
   let totalOfficeNetLiability = 0;
 
   const employeeSummaries = activeEmployees.map((emp) => {
-    const summary = calculateEmployeeSalary(emp, attendances, advances);
+    const summary = calculateEmployeeSalary(emp, monthAttendances, monthAdvances);
     totalOfficeGross += summary.grossSalary;
     totalOfficeApprovedAdvances += summary.approvedAdvances;
     totalOfficeNetLiability += summary.netSalary;
@@ -251,24 +364,31 @@ export default function AdminView({
     };
   });
 
-  const filteredSummaries = employeeSummaries.filter((item) =>
-    (item?.employee?.name || '').toLowerCase().includes((employeeSearch || '').toLowerCase())
-  );
+  const filteredSummaries = employeeSummaries.filter((item) => {
+    const emp = item?.employee;
+    if (!emp) return false;
+    const isSuspended = emp.status === 'suspended';
+    if (staffStatusFilter === 'running' && isSuspended) return false;
+    if (staffStatusFilter === 'suspended' && !isSuspended) return false;
+    return (emp.name || '').toLowerCase().includes((employeeSearch || '').toLowerCase());
+  });
 
-  const pendingAdvances = advances.filter((a) => a.status === 'pending');
+  const pendingAdvances = monthAdvances.filter((a) => a.status === 'pending');
   const pendingAdvancesCount = pendingAdvances.length;
 
   // Sorted and filtered advances by time/date/status
-  const sortedAndFilteredAdvances = advances
+  const sortedAndFilteredAdvances = validAdvances
     .filter((adv) => {
       if (advanceStatusFilter !== 'all' && adv.status !== advanceStatusFilter) return false;
       if (advancePeriodFilter === 'today') {
-        const todayStr = '2026-07-12';
+        const demoToday = '2026-07-12';
         const realTodayStr = new Date().toISOString().split('T')[0];
-        if (adv.date !== todayStr && adv.date !== realTodayStr) return false;
+        if (adv.date !== demoToday && adv.date !== realTodayStr) return false;
       } else if (advancePeriodFilter === 'recent') {
         const threeDaysAgoReal = new Date(Date.now() - 3 * 86400000).toISOString().split('T')[0];
         if (adv.date < '2026-07-10' && adv.date < threeDaysAgoReal) return false;
+      } else if (selectedMonth !== 'all') {
+        if (!adv.date.startsWith(selectedMonth)) return false;
       }
       if (advanceSearchQuery.trim()) {
         const emp = employees.find((e) => e.id === adv.employeeId);
@@ -462,6 +582,79 @@ export default function AdminView({
         </div>
       )}
 
+      {/* Month Navigation & Historical Archive Selector */}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4" id="payroll-month-selector">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+            <Calendar className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+              Audit & Payroll Period
+            </div>
+            <div className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <span>{formatMonthDisplay(selectedMonth)}</span>
+              {selectedMonth === currentMonthKey && (
+                <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  Current Month
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Monthly Navigation Controls */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            id="prev-month-btn"
+            onClick={goToPreviousMonth}
+            disabled={!canGoPrev}
+            className="px-3 py-2 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+            title="Navigate to previous monthly records"
+          >
+            <ChevronLeft className="w-4 h-4" /> Prev Month
+          </button>
+
+          <select
+            id="month-archive-dropdown"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            aria-label="Select payroll and attendance month"
+            className="px-3.5 py-2 bg-white text-slate-800 border border-slate-200 rounded-xl text-xs font-extrabold outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs"
+          >
+            {availableMonths.map((m) => (
+              <option key={m} value={m}>
+                {formatMonthDisplay(m)}
+              </option>
+            ))}
+            <option value="all">All Months (Cumulative History)</option>
+          </select>
+
+          <button
+            type="button"
+            id="next-month-btn"
+            onClick={goToNextMonth}
+            disabled={!canGoNext}
+            className="px-3 py-2 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+            title="Navigate to subsequent monthly records"
+          >
+            Next Month <ChevronRight className="w-4 h-4" />
+          </button>
+
+          {selectedMonth !== currentMonthKey && (
+            <button
+              type="button"
+              id="jump-current-month-btn"
+              onClick={() => setSelectedMonth(currentMonthKey)}
+              className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-2xs"
+            >
+              Jump to Current
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Office Overview KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6" id="admin-kpis">
         {/* KPI 1: Net Payroll */}
@@ -469,9 +662,14 @@ export default function AdminView({
           <div className="absolute right-0 bottom-0 translate-x-4 translate-y-4 opacity-10">
             <DollarSign className="w-36 h-36" />
           </div>
-          <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-            Total Company Payroll
-          </span>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+              Total Company Payroll
+            </span>
+            <span className="text-[10px] font-bold text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
+              {selectedMonth === 'all' ? 'All Time' : selectedMonth}
+            </span>
+          </div>
           <div className="flex items-baseline gap-1 mt-2">
             <span className="text-3xl font-extrabold" id="total-payroll-liability">
               {formatCurrency(totalOfficeNetLiability)}
@@ -496,34 +694,53 @@ export default function AdminView({
               {workingTodayCount}
             </span>
             <span className="text-slate-500 text-xs font-semibold">
-              / {totalEmployees} active
+              / {runningEmployees.length} running
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-2 truncate">
             {workingTodayCount > 0
-              ? `Staff clocked in: ${employeesWorkingToday.map(e => e.name).join(', ')}`
+              ? `Staff clocked in: ${employeesWorkingToday.map((e) => e.name).join(', ')}`
               : 'No shifts logged for today'}
           </p>
         </div>
 
-        {/* KPI 3: Shifts Logged */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
+        {/* KPI 3: Shifts Logged (Running vs Suspended separation, deleted excluded) */}
+        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden" id="kpi-shifts-logged-card">
           <div className="absolute right-0 bottom-0 translate-x-2 translate-y-2 opacity-5">
             <Clock className="w-24 h-24 text-slate-800" />
           </div>
-          <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-            Total Shifts Logged
-          </span>
-          <div className="flex items-baseline gap-1 mt-2">
-            <span className="text-3xl font-extrabold text-slate-900" id="total-shifts-count">
-              {totalShiftsLogged}
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+              Total Shifts Logged
             </span>
-            <span className="text-slate-500 text-xs font-semibold">
-              Shifts
+            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+              {selectedMonth === 'all' ? 'Cumulative' : formatMonthDisplay(selectedMonth)}
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-2">
-            {attendances.filter(a => a.isLate).length} attendance record(s) flagged late.
+          <div className="flex items-baseline gap-2 mt-2">
+            <span className="text-3xl font-extrabold text-emerald-700" id="total-shifts-count">
+              {runningShiftsCount}
+            </span>
+            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+              Running Staff
+            </span>
+          </div>
+
+          {/* Suspended employee shifts shown separately */}
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+            <div className="flex items-center gap-1.5 text-slate-600">
+              <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span className="font-semibold text-slate-500">Suspended:</span>
+              <span className="font-extrabold text-amber-900 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-[11px]" id="suspended-shifts-count">
+                {suspendedShiftsCount}
+              </span>
+            </div>
+            <div className="text-slate-400 font-medium text-[11px]">
+              Total: <span className="font-bold text-slate-700">{totalShiftsLogged}</span>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1.5">
+            {monthAttendances.filter((a) => a.isLate).length} flagged late • Deleted staff shifts excluded
           </p>
         </div>
 
@@ -560,7 +777,7 @@ export default function AdminView({
       </div>
 
       {/* Admin Quick Settings / Recovery Bar */}
-      {!isBossView && (
+      {/*{!isBossView && (
         <div className="flex justify-between items-center bg-slate-100 p-4 rounded-xl border border-slate-200">
           <span className="text-xs text-slate-600 font-medium flex items-center gap-1.5">
             <Sliders className="w-3.5 h-3.5 text-slate-400" /> Operations management bar:
@@ -573,7 +790,7 @@ export default function AdminView({
             Clear All Records
           </button>
         </div>
-      )}
+      )}*/}
 
       {/* Primary Tab Bar */}
       <div className="flex border-b border-slate-200 overflow-x-auto" id="admin-tab-bar">
@@ -870,8 +1087,8 @@ export default function AdminView({
                 )}
               </AnimatePresence>
 
-              {/* Search Bar */}
-              <div className="relative mb-4">
+              {/* Search Bar & Status Filter */}
+              <div className="relative mb-3">
                 <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -881,6 +1098,48 @@ export default function AdminView({
                   value={employeeSearch}
                   onChange={(e) => setEmployeeSearch(e.target.value)}
                 />
+              </div>
+
+              {/* Running vs Suspended Directory Filter */}
+              <div className="flex items-center gap-1.5 mb-4 overflow-x-auto pb-1" id="staff-directory-status-filter">
+                <button
+                  type="button"
+                  id="filter-staff-all"
+                  onClick={() => setStaffStatusFilter('all')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    staffStatusFilter === 'all'
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  All Staff ({activeEmployees.length})
+                </button>
+                <button
+                  type="button"
+                  id="filter-staff-running"
+                  onClick={() => setStaffStatusFilter('running')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    staffStatusFilter === 'running'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
+                      : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                  Running ({runningEmployees.length})
+                </button>
+                <button
+                  type="button"
+                  id="filter-staff-suspended"
+                  onClick={() => setStaffStatusFilter('suspended')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    staffStatusFilter === 'suspended'
+                      ? 'bg-amber-600 text-white shadow-2xs'
+                      : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                  Suspended ({suspendedEmployees.length})
+                </button>
               </div>
 
               {/* Employee list */}
@@ -900,6 +1159,7 @@ export default function AdminView({
                 <div className="space-y-3">
                   {filteredSummaries.map(({ employee: emp, summary }) => {
                     const isSelected = selectedEmpId === emp.id;
+                    const isSuspended = emp.status === 'suspended';
                     return (
                       <div
                         key={emp.id}
@@ -907,12 +1167,23 @@ export default function AdminView({
                         className={`p-4 rounded-xl border transition cursor-pointer flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 ${
                           isSelected
                             ? 'bg-indigo-50/50 border-indigo-200 ring-2 ring-indigo-500/10'
+                            : isSuspended
+                            ? 'bg-amber-50/30 border-amber-200/80 hover:bg-amber-50/60'
                             : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
                         }`}
                       >
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900">{emp.name}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                isSuspended
+                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {isSuspended ? '● Suspended' : '● Running'}
+                            </span>
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
                               emp.employeeType === 'full-time'
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
@@ -986,57 +1257,98 @@ export default function AdminView({
               <div className="space-y-6">
                 {/* Overview & Calculations */}
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-                  <div className="flex justify-between items-start">
+                  <div className="flex justify-between items-start gap-3">
                     <div>
-                      <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider block">Currently Selected</h4>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider block">Currently Selected</h4>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                            focusedEmployee.status === 'suspended'
+                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          }`}
+                        >
+                          {focusedEmployee.status === 'suspended' ? '● Suspended' : '● Running'}
+                        </span>
+                      </div>
                       <h3 className="font-extrabold text-slate-900 text-xl mt-0.5">{focusedEmployee.name}</h3>
                       <p className="text-xs text-slate-400">Account Created: {focusedEmployee.createdAt}</p>
                     </div>
-                    {isBossView ? (
-                      <span className="px-2.5 py-1 bg-slate-100 text-slate-500 rounded-lg text-xs font-semibold flex items-center gap-1 border border-slate-200">
-                        <Lock className="w-3.5 h-3.5 text-slate-400" /> Read-Only
-                      </span>
-                    ) : empToDeleteId === focusedEmployee.id ? (
-                      <div className="flex items-center gap-1.5 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200 text-[11px]">
-                        <span className="font-bold text-rose-800">Confirm?</span>
+
+                    <div className="flex items-center gap-2">
+                      {/* Suspend / Reactivate Action Toggle */}
+                      {!isBossView && onToggleEmployeeStatus && (
+                        focusedEmployee.status === 'suspended' ? (
+                          <button
+                            type="button"
+                            id={`toggle-status-${focusedEmployee.id}`}
+                            onClick={() => onToggleEmployeeStatus(focusedEmployee.id, 'active')}
+                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                            title="Reactivate employee (restore to active running status)"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            <span>Reactivate</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            id={`toggle-status-${focusedEmployee.id}`}
+                            onClick={() => onToggleEmployeeStatus(focusedEmployee.id, 'suspended')}
+                            className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                            title="Suspend employee (shift logs will be tracked separately in Suspended Shifts KPI)"
+                          >
+                            <PauseCircle className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Suspend</span>
+                          </button>
+                        )
+                      )}
+
+                      {isBossView ? (
+                        <span className="px-2.5 py-1 bg-slate-100 text-slate-500 rounded-lg text-xs font-semibold flex items-center gap-1 border border-slate-200">
+                          <Lock className="w-3.5 h-3.5 text-slate-400" /> Read-Only
+                        </span>
+                      ) : empToDeleteId === focusedEmployee.id ? (
+                        <div className="flex items-center gap-1.5 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200 text-[11px]">
+                          <span className="font-bold text-rose-800">Confirm?</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteEmployee(focusedEmployee.id);
+                              setEmpToDeleteId('');
+                              setSelectedEmpId('');
+                            }}
+                            className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-lg transition text-[10px] cursor-pointer"
+                          >
+                            Yes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEmpToDeleteId('')}
+                            className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-extrabold rounded-lg transition text-[10px] cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            onDeleteEmployee(focusedEmployee.id);
-                            setEmpToDeleteId('');
-                            setSelectedEmpId('');
-                          }}
-                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-lg transition text-[10px] cursor-pointer"
+                          id={`delete-employee-${focusedEmployee.id}`}
+                          onClick={() => setEmpToDeleteId(focusedEmployee.id)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                          title="Remove Employee"
                         >
-                          Yes
+                          <Trash2 className="w-5 h-5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setEmpToDeleteId('')}
-                          className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-extrabold rounded-lg transition text-[10px] cursor-pointer"
-                        >
-                          No
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        id={`delete-employee-${focusedEmployee.id}`}
-                        onClick={() => setEmpToDeleteId(focusedEmployee.id)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                        title="Remove Employee"
-                      >
-                        <Trash2 className="w-5 h-5" />
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {(() => {
-                    const focusedSalary = calculateEmployeeSalary(focusedEmployee, attendances, advances);
+                    const focusedSalary = calculateEmployeeSalary(focusedEmployee, monthAttendances, monthAdvances);
                     return (
                       <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2 text-xs text-slate-700">
                         <div className="font-bold text-slate-800 text-[11px] uppercase tracking-wider border-b border-slate-200 pb-1.5 flex justify-between items-center">
-                          <span>Salary Calculation Details</span>
+                          <span>Salary Calculation ({formatMonthDisplay(selectedMonth)})</span>
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
                             focusedEmployee.employeeType === 'full-time'
                               ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
@@ -1422,14 +1734,32 @@ export default function AdminView({
 
                 {/* Shift Logs and Late Status Toggle */}
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-                  <h4 className="font-bold text-slate-900 text-base mb-1">Shift Logs & Late Tracker</h4>
-                  {attendances.filter((att) => att.employeeId === focusedEmployee.id).length === 0 ? (
-                    <p className="text-xs text-slate-400 italic text-center py-4 bg-slate-50 rounded-lg">No shifts logged.</p>
-                  ) : (
-                    <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                      {attendances
-                        .filter((att) => att.employeeId === focusedEmployee.id)
-                        .map((att) => {
+                  {(() => {
+                    const focusedEmpShifts = (selectedMonth === 'all' ? validAttendances : monthAttendances)
+                      .filter((att) => att.employeeId === focusedEmployee.id);
+                    return (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold text-slate-900 text-base mb-1">Shift Logs & Late Tracker</h4>
+                          <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
+                            {formatMonthDisplay(selectedMonth)}: {focusedEmpShifts.length} Shift(s)
+                          </span>
+                        </div>
+
+                        {focusedEmployee.status === 'suspended' && (
+                          <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2 font-medium">
+                            <PauseCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>This employee is <strong>Suspended</strong>. Shifts are tracked separately under the Suspended Staff KPI.</span>
+                          </div>
+                        )}
+
+                        {focusedEmpShifts.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic text-center py-4 bg-slate-50 rounded-lg">
+                            No shifts logged for {formatMonthDisplay(selectedMonth)}.
+                          </p>
+                        ) : (
+                          <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                            {focusedEmpShifts.map((att) => {
                           const ftMetrics = focusedEmployee.employeeType === 'full-time'
                             ? calculateFullTimeShiftMetrics(att, focusedEmployee)
                             : null;
@@ -1488,9 +1818,12 @@ export default function AdminView({
                             </div>
                           );
                         })}
-                    </div>
-                  )}
-                </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
               </div>
             ) : activeEmployees.length === 0 ? (
               <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-500 text-sm space-y-2">
