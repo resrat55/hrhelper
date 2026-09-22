@@ -6,19 +6,29 @@ import com.chronospay.services.AuthService
 import com.chronospay.services.SalaryEngine
 import io.ktor.http.*
 import io.ktor.server.application.*
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import java.util.UUID
 
 // In-memory data store for standalone Ktor execution
 private val employeesStore = mutableListOf<Employee>()
 private val attendanceStore = mutableListOf<Attendance>()
 private val advanceStore = mutableListOf<AdvanceRequest>()
 private val managerStore = mutableListOf<AssignedManager>()
+private val bossStore = mutableListOf<AssignedBoss>(
+    AssignedBoss(
+        id = "exec-primary",
+        email = AuthService.EXECUTIVE_EMAIL,
+        name = "Executive Director",
+        password = "password123",
+        assignedAt = "2026-07-01T00:00:00Z",
+        assignedBy = "System Bootstrap",
+        isPrimary = true
+    )
+)
 
-
-import java.util.UUID
-import io.ktor.server.plugins.BadRequestException
 fun Route.apiRoutes() {
 
     route("/api") {
@@ -35,7 +45,8 @@ fun Route.apiRoutes() {
                 email = req.email,
                 password = req.password,
                 managers = managerStore,
-                employees = employeesStore
+                employees = employeesStore,
+                bosses = bossStore
             )
             if (response.success) {
                 call.respond(HttpStatusCode.OK, response)
@@ -44,12 +55,46 @@ fun Route.apiRoutes() {
             }
         }
 
-        // Employee Management Routes
-        import java.util.UUID
-import io.ktor.server.plugins.BadRequestException
+        // Change Password Route (All Users: Boss, Manager, Employee)
+        post("/auth/change-password") {
+            val req = call.receive<ChangePasswordRequest>()
+            val trimmedEmail = req.email.trim().lowercase()
 
-// Inside apiRoutes() -> route("/api") -> route("/employees")
-route("/employees") {
+            // 1. Check Boss
+            val bossIdx = bossStore.indexOfFirst { it.email.trim().equals(trimmedEmail, ignoreCase = true) }
+            if (bossIdx != -1 || trimmedEmail == AuthService.EXECUTIVE_EMAIL.lowercase()) {
+                if (bossIdx != -1) {
+                    bossStore[bossIdx] = bossStore[bossIdx].copy(password = req.newPassword)
+                }
+                call.respond(HttpStatusCode.OK, ChangePasswordResponse(success = true, message = "Executive password updated successfully"))
+                return@post
+            }
+
+            // 2. Check Manager
+            val mgrIdx = managerStore.indexOfFirst { it.email.trim().equals(trimmedEmail, ignoreCase = true) }
+            if (mgrIdx != -1) {
+                managerStore[mgrIdx] = managerStore[mgrIdx].copy(password = req.newPassword)
+                val empIdx = employeesStore.indexOfFirst { (it.email ?: "").trim().equals(trimmedEmail, ignoreCase = true) }
+                if (empIdx != -1) {
+                    employeesStore[empIdx] = employeesStore[empIdx].copy(password = req.newPassword)
+                }
+                call.respond(HttpStatusCode.OK, ChangePasswordResponse(success = true, message = "Manager password updated successfully"))
+                return@post
+            }
+
+            // 3. Check Employee
+            val empIdx = employeesStore.indexOfFirst { (it.email ?: "").trim().equals(trimmedEmail, ignoreCase = true) }
+            if (empIdx != -1) {
+                employeesStore[empIdx] = employeesStore[empIdx].copy(password = req.newPassword)
+                call.respond(HttpStatusCode.OK, ChangePasswordResponse(success = true, message = "Employee password updated successfully"))
+                return@post
+            }
+
+            call.respond(HttpStatusCode.NotFound, ChangePasswordResponse(success = false, message = "Account not found"))
+        }
+
+        // Employee Management Routes
+        route("/employees") {
             get {
                 call.respond(employeesStore)
             }
@@ -79,6 +124,70 @@ route("/employees") {
                 } else {
                     call.respond(HttpStatusCode.NotFound, mapOf("error" to "Employee not found"))
                 }
+            }
+
+            put("/{id}") {
+                val id = call.parameters["id"]
+                val updatedEmp = call.receive<Employee>()
+                val idx = employeesStore.indexOfFirst { it.id == id }
+                if (idx != -1) {
+                    employeesStore[idx] = updatedEmp
+                    call.respond(updatedEmp)
+                } else {
+                    employeesStore.add(updatedEmp)
+                    call.respond(HttpStatusCode.Created, updatedEmp)
+                }
+            }
+
+            delete("/{id}") {
+                val id = call.parameters["id"]
+                val removed = employeesStore.removeIf { it.id == id }
+                if (removed) {
+                    call.respond(mapOf("deleted" to true))
+                } else {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "Employee not found"))
+                }
+            }
+        }
+
+        // Background Calculations API (SalaryEngine & AttendanceService Operations)
+        route("/calculations") {
+            post("/hours") {
+                val req = call.receive<CalculateHoursRequest>()
+                val hours = SalaryEngine.calculateHoursWorked(req.clockIn, req.clockOut)
+                val shiftType = SalaryEngine.detectShiftType(req.clockIn, req.clockOut)
+                call.respond(CalculateHoursResponse(hoursWorked = hours, shiftType = shiftType))
+            }
+
+            post("/shift-metrics") {
+                val req = call.receive<CalculateShiftMetricsRequest>()
+                val metrics = SalaryEngine.calculateFullTimeShiftMetrics(
+                    employee = req.employee,
+                    clockIn = req.clockIn,
+                    clockOut = req.clockOut,
+                    dateStr = req.date
+                )
+                call.respond(metrics)
+            }
+
+            post("/salary") {
+                val req = call.receive<CalculateSalaryRequest>()
+                val salary = SalaryEngine.calculateEmployeeSalary(
+                    employee = req.employee,
+                    allAttendances = req.attendances,
+                    allAdvances = req.advances
+                )
+                call.respond(salary)
+            }
+
+            post("/office-payroll") {
+                val req = call.receive<CalculateOfficePayrollRequest>()
+                val payroll = SalaryEngine.calculateOfficePayroll(
+                    employees = req.employees,
+                    attendances = req.attendances,
+                    advances = req.advances
+                )
+                call.respond(payroll)
             }
         }
 
@@ -193,6 +302,45 @@ route("/employees") {
                 } else {
                     call.respond(HttpStatusCode.NotFound, mapOf("error" to "Manager not found"))
                 }
+            }
+        }
+
+        // Boss Operations Routes (Boss can add & remove bosses)
+        route("/bosses") {
+            get {
+                call.respond(bossStore)
+            }
+
+            post {
+                val req = call.receive<AddBossRequest>()
+                val trimmedEmail = req.email.trim().lowercase()
+                if (bossStore.any { it.email.trim().equals(trimmedEmail, ignoreCase = true) }) {
+                    call.respond(HttpStatusCode.Conflict, mapOf("error" to "A boss with this email already exists"))
+                    return@post
+                }
+                val newBoss = AuthService.createBoss(
+                    email = trimmedEmail,
+                    name = req.name,
+                    password = req.password,
+                    assignedBy = req.assignedBy ?: AuthService.EXECUTIVE_EMAIL
+                )
+                bossStore.add(newBoss)
+                call.respond(HttpStatusCode.Created, newBoss)
+            }
+
+            delete("/{id}") {
+                val id = call.parameters["id"]
+                val target = bossStore.find { it.id == id }
+                if (target == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "Boss not found"))
+                    return@delete
+                }
+                if (target.isPrimary || target.email.trim().equals(AuthService.EXECUTIVE_EMAIL, ignoreCase = true)) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Cannot delete primary executive director"))
+                    return@delete
+                }
+                bossStore.removeIf { it.id == id }
+                call.respond(HttpStatusCode.OK, mapOf("deleted" to true))
             }
         }
     }

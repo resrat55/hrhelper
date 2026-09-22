@@ -5,8 +5,19 @@ export interface AssignedManager {
   id: string;
   email: string;
   name?: string;
+  password?: string;
   assignedAt: string;
   assignedBy: string;
+}
+
+export interface AssignedBoss {
+  id: string;
+  email: string;
+  name?: string;
+  password?: string;
+  assignedAt: string;
+  assignedBy: string;
+  isPrimary?: boolean;
 }
 
 export interface AuthUser {

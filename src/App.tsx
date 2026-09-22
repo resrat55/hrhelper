@@ -5,14 +5,16 @@ import {
   LogOut,
   Crown,
   Server,
+  KeyRound,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
   INITIAL_ADVANCES,
   INITIAL_DIRECT_MESSAGES,
   DEFAULT_MANAGERS,
+  INITIAL_BOSSES,
   DEMO_EMPLOYEE_IDS,
   DEMO_ATTENDANCE_IDS,
   DEMO_ADVANCE_IDS,
@@ -26,6 +28,7 @@ import {
 import EmployeeView from './components/EmployeeView';
 import AdminView from './components/AdminView';
 import LoginView from './components/LoginView';
+import ChangePasswordModal from './components/ChangePasswordModal';
 import {
   subscribeToFirestore,
   syncEmployeeToDb,
@@ -39,6 +42,9 @@ import {
   syncMessageToDb,
   syncManagerToDb,
   deleteManagerFromDb,
+  syncBossToDb,
+  deleteBossFromDb,
+  onBossesChange,
   clearAllDbData,
   logOutFirebase,
   purgeDemoDocumentsFromDb,
@@ -48,6 +54,10 @@ import {
   syncAttendanceToApi,
   syncAdvanceToApi,
   syncEmployeeToApi,
+  fetchBossesFromApi,
+  createBossViaApi,
+  deleteBossViaApi,
+  changePasswordViaApi,
 } from './apiClient';
 
 export default function App() {
@@ -181,6 +191,25 @@ export default function App() {
     return DEFAULT_MANAGERS;
   });
 
+  // Assigned Executive Bosses (Executive Boss can add or remove other bosses)
+  const [bosses, setBosses] = useState<AssignedBoss[]>(() => {
+    const saved = localStorage.getItem('office_bosses');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      } catch {
+        return INITIAL_BOSSES;
+      }
+    }
+    return INITIAL_BOSSES;
+  });
+
+  // Global Change Password Modal State
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+
   // Selected Simulated Employee ID for the Employee Workspace
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(() => {
     const saved = localStorage.getItem('office_selected_emp');
@@ -306,8 +335,30 @@ export default function App() {
       }
     );
 
+    const unsubscribeBosses = onBossesChange((firestoreBosses) => {
+      if (firestoreBosses && firestoreBosses.length > 0) {
+        setBosses(firestoreBosses);
+      }
+    });
+
+    // Also fetch initial bosses from backend Ktor / Express
+    fetchBossesFromApi().then((apiBosses) => {
+      if (apiBosses && apiBosses.length > 0) {
+        setBosses((prev) => {
+          const combined = [...prev];
+          apiBosses.forEach((ab) => {
+            if (!combined.some((b) => b.email.toLowerCase() === ab.email.toLowerCase())) {
+              combined.push(ab);
+            }
+          });
+          return combined;
+        });
+      }
+    }).catch(() => {});
+
     return () => {
       unsubscribe();
+      unsubscribeBosses();
     };
   }, []);
 
@@ -340,6 +391,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('office_managers', JSON.stringify(managers));
   }, [managers]);
+
+  useEffect(() => {
+    localStorage.setItem('office_bosses', JSON.stringify(bosses));
+  }, [bosses]);
 
   useEffect(() => {
     localStorage.setItem('office_selected_emp', selectedEmployeeId);
@@ -882,6 +937,127 @@ export default function App() {
     deleteManagerFromDb(managerId).catch(console.error);
   };
 
+  // 14b. Boss Management: Executive Boss can add and remove bosses
+  const handleAddBoss = async (email: string, name?: string, password?: string) => {
+    if (authUser?.role !== 'boss') {
+      throw new Error('Unauthorized: Only an Executive Boss can appoint additional bosses.');
+    }
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail) throw new Error('Email address is required.');
+
+    if (bosses.some((b) => b.email.toLowerCase() === trimmedEmail)) {
+      throw new Error(`An executive boss with email "${trimmedEmail}" is already registered.`);
+    }
+
+    const newBoss: AssignedBoss = {
+      id: `boss-${Date.now()}`,
+      email: trimmedEmail,
+      name: name?.trim() || 'Executive Boss',
+      password: password?.trim() || 'password123',
+      assignedAt: new Date().toISOString(),
+      assignedBy: authUser.name || authUser.email || 'Executive Director',
+      isPrimary: false,
+    };
+
+    // 1. Backend API (Kotlin / Ktor / Express)
+    await createBossViaApi(newBoss);
+    // 2. Cloud Firestore Database
+    await syncBossToDb(newBoss);
+    // 3. React State
+    setBosses((prev) => [...prev, newBoss]);
+  };
+
+  const handleRemoveBoss = async (bossId: string) => {
+    if (authUser?.role !== 'boss') {
+      throw new Error('Unauthorized: Only an Executive Boss can remove bosses.');
+    }
+    const target = bosses.find((b) => b.id === bossId);
+    if (!target) return;
+
+    if (target.isPrimary || target.email.toLowerCase() === 'proyocollection@gmail.com') {
+      throw new Error('The primary founding executive cannot be removed.');
+    }
+
+    if (bosses.length <= 1) {
+      throw new Error('At least one executive boss account must remain.');
+    }
+
+    // 1. Backend API (Kotlin / Ktor / Express)
+    await deleteBossViaApi(bossId);
+    // 2. Cloud Firestore Database
+    await deleteBossFromDb(bossId);
+    // 3. React State
+    setBosses((prev) => prev.filter((b) => b.id !== bossId));
+  };
+
+  // 14c. Password Change for ALL USERS (Boss, Manager, Employee)
+  const handleChangePassword = async (
+    newPassword: string,
+    oldPassword?: string
+  ): Promise<{ success: boolean; message: string }> => {
+    if (!authUser) {
+      return { success: false, message: 'You must be signed in to change password.' };
+    }
+
+    // 1. Call Backend API (Ktor / Express endpoint: /api/auth/change-password)
+    const apiRes = await changePasswordViaApi({
+      email: authUser.email,
+      newPassword,
+      oldPassword,
+      role: authUser.role,
+    });
+
+    if (!apiRes.success) {
+      return apiRes;
+    }
+
+    // 2. Update local state and persistent storage
+    if (authUser.role === 'boss') {
+      localStorage.setItem('office_executive_password', newPassword);
+      setBosses((prev) => {
+        const updated = prev.map((b) => {
+          if (b.email.toLowerCase() === authUser.email.toLowerCase()) {
+            const u = { ...b, password: newPassword };
+            syncBossToDb(u).catch(console.error);
+            return u;
+          }
+          return b;
+        });
+        return updated;
+      });
+    } else if (authUser.role === 'manager') {
+      setManagers((prev) => {
+        const updated = prev.map((m) => {
+          if (m.email.toLowerCase() === authUser.email.toLowerCase()) {
+            const u = { ...m, password: newPassword };
+            syncManagerToDb(u).catch(console.error);
+            return u;
+          }
+          return m;
+        });
+        return updated;
+      });
+    }
+
+    // Also update in employees list if this user has an employee record
+    setEmployees((prev) => {
+      const updated = prev.map((emp) => {
+        if (emp.email.toLowerCase() === authUser.email.toLowerCase() || emp.id === authUser.employeeId) {
+          const u = { ...emp, password: newPassword };
+          syncEmployeeToDb(u).catch(console.error);
+          return u;
+        }
+        return emp;
+      });
+      return updated;
+    });
+
+    return {
+      success: true,
+      message: 'Your account password has been updated successfully!',
+    };
+  };
+
   // 15. Reset to Defaults (Clean Slate)
   const handleResetToDefaults = () => {
     if (confirm('Clear all attendance, advances, and employee records? Your database will be reset to a clean slate.')) {
@@ -922,6 +1098,7 @@ export default function App() {
       <LoginView
         employees={employees}
         managers={managers}
+        bosses={bosses}
         onLogin={handleLogin}
         onRegister={handleRegisterEmployee}
       />
@@ -1008,6 +1185,18 @@ export default function App() {
     )}
   </div>
 )}
+            {/* Change Password button for all users */}
+            <button
+              type="button"
+              id="change-password-header-button"
+              onClick={() => setIsChangePasswordOpen(true)}
+              className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              title="Change your account password"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+              <span className="hidden sm:inline">Change Password</span>
+            </button>
+
             <button
               type="button"
               id="sign-out-button"
@@ -1124,8 +1313,12 @@ export default function App() {
                 currentUser={authUser}
                 messages={messages}
                 managers={managers}
+                bosses={bosses}
                 onAssignManager={handleAssignManager}
                 onRemoveManager={handleRemoveManager}
+                onAddBoss={handleAddBoss}
+                onRemoveBoss={handleRemoveBoss}
+                onOpenChangePassword={() => setIsChangePasswordOpen(true)}
                 onSendMessage={handleSendMessage}
                 onMarkMessagesRead={handleMarkMessagesRead}
                 onAddEmployee={handleAddEmployee}
@@ -1146,6 +1339,14 @@ export default function App() {
           )}
         </AnimatePresence>
       </main>
+
+      {/* Global Change Password Modal (For all users: Boss, Manager, Employee) */}
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+        currentUser={authUser}
+        onChangePassword={handleChangePassword}
+      />
 
       {/* Modern, Simple, Clean Footer */}
       <footer className="bg-white border-t border-slate-200 mt-12 py-6">

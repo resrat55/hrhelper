@@ -92,13 +92,33 @@
         "id": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 120 },
         "name": { "type": "string", "maxLength": 100 },
+        "password": { "type": "string", "maxLength": 120 },
         "assignedAt": { "type": "string", "maxLength": 50 },
         "assignedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "email", "assignedAt", "assignedBy"]
+    },
+    "AssignedBoss": {
+      "title": "AssignedBoss",
+      "description": "Executive bosses configured with leadership authority",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 100 },
+        "password": { "type": "string", "maxLength": 120 },
+        "assignedAt": { "type": "string", "maxLength": 50 },
+        "assignedBy": { "type": "string", "maxLength": 120 },
+        "isPrimary": { "type": "boolean" }
       },
       "required": ["id", "email", "assignedAt", "assignedBy"]
     }
   },
   "firestore": {
+    "/bosses/{bossId}": {
+      "schema": "AssignedBoss",
+      "description": "Executive bosses configured with leadership authority"
+    },
     "/managers/{managerId}": {
       "schema": "AssignedManager",
       "description": "Operations managers assigned by email by executive boss"

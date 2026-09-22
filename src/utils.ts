@@ -1,4 +1,4 @@
-import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager } from './types';
+import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager, AssignedBoss } from './types';
 
 // Official Executive Primary Configuration (No Demo Accounts)
 export const DEFAULT_EXECUTIVE_ACCOUNT = {
@@ -6,7 +6,20 @@ export const DEFAULT_EXECUTIVE_ACCOUNT = {
   name: 'Executive Director',
   email: 'proyocollection@gmail.com',
   role: 'boss' as const,
+  isPrimary: true,
 };
+
+// Initial Boss accounts (Executive Director is immutable primary)
+export const INITIAL_BOSSES: AssignedBoss[] = [
+  {
+    id: 'exec-primary',
+    email: 'proyocollection@gmail.com',
+    name: 'Executive Director',
+    assignedAt: '2026-07-01T00:00:00.000Z',
+    assignedBy: 'System Bootstrap',
+    isPrimary: true,
+  },
+];
 
 // No default demo managers - live launch requires executive delegation
 export const DEFAULT_MANAGERS: AssignedManager[] = [];

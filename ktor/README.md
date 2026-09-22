@@ -31,11 +31,15 @@ All business logic, salary calculation, absence enforcement, and role authorizat
 ### 4. `ApiRoutes.kt` (REST API Endpoints)
 - `GET /api/health`
 - `POST /api/auth/login`
-- `GET /api/employees`, `POST /api/employees`, `PUT /api/employees/{id}/approval`
-- `GET /api/attendance`, `POST /api/attendance`, `PUT /api/attendance/{id}/toggle-late`
+- `GET /api/employees`, `POST /api/employees`, `PUT /api/employees/{id}`, `DELETE /api/employees/{id}`, `PUT /api/employees/{id}/approval`
+- `GET /api/attendance`, `POST /api/attendance`, `PUT /api/attendance/{id}/toggle-late`, `DELETE /api/attendance/{id}`
 - `GET /api/advances`, `POST /api/advances`, `PUT /api/advances/{id}/status`
 - `GET /api/payroll/summary`, `GET /api/payroll/employee/{id}`
 - `GET /api/managers`, `POST /api/managers`, `DELETE /api/managers/{id}`
+- `POST /api/calculations/hours` (Compute net hours and shift classification)
+- `POST /api/calculations/shift-metrics` (Compute early arrival overtime, late departure overtime, meal break, night window)
+- `POST /api/calculations/salary` (Compute employee monthly salary statement)
+- `POST /api/calculations/office-payroll` (Aggregate office-wide payroll)
 
 ## Running standalone
 ```bash

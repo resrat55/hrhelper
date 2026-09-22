@@ -33,6 +33,15 @@ service cloud.firestore {
       allow read, write: if isValidId(testId);
     }
 
+    // Bosses collection (Executive directors with supreme leadership authority)
+    match /bosses/{bossId} {
+      allow read: if true;
+      allow create, update: if isValidId(bossId)
+        && incoming().id == bossId
+        && incoming().email is string;
+      allow delete: if isValidId(bossId);
+    }
+
     // Managers collection (assigned by executive boss)
     match /managers/{managerId} {
       allow read: if true;

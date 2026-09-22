@@ -21,7 +21,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager } from './types';
+import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss } from './types';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
@@ -130,7 +130,28 @@ export const COLLECTIONS = {
   ADVANCES: 'advances',
   MESSAGES: 'messages',
   MANAGERS: 'managers',
+  BOSSES: 'bosses',
 };
+
+// Firestore CRUD Operations for Executive Bosses
+export async function syncBossToDb(boss: AssignedBoss): Promise<void> {
+  const path = `${COLLECTIONS.BOSSES}/${boss.id}`;
+  try {
+    const safeBossData = JSON.parse(JSON.stringify(boss));
+    await setDoc(doc(db, COLLECTIONS.BOSSES, boss.id), safeBossData, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBossFromDb(bossId: string): Promise<void> {
+  const path = `${COLLECTIONS.BOSSES}/${bossId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.BOSSES, bossId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
 
 // Firestore CRUD Operations
 export async function syncManagerToDb(manager: AssignedManager): Promise<void> {
@@ -365,7 +386,8 @@ export function subscribeToFirestore(
   onAdvancesChange: (advances: AdvanceRequest[]) => void,
   onMessagesChange: (messages: DirectMessage[]) => void,
   onError?: (err: Error) => void,
-  onManagersChange?: (managers: AssignedManager[]) => void
+  onManagersChange?: (managers: AssignedManager[]) => void,
+  onBossesChange?: (bosses: AssignedBoss[]) => void
 ) {
   const unsubEmployees = onSnapshot(
     collection(db, COLLECTIONS.EMPLOYEES),
@@ -445,11 +467,46 @@ export function subscribeToFirestore(
     );
   }
 
+  let unsubBosses: (() => void) | undefined;
+  if (onBossesChange) {
+    unsubBosses = onSnapshot(
+      collection(db, COLLECTIONS.BOSSES),
+      (snapshot) => {
+        const list: AssignedBoss[] = [];
+        snapshot.forEach((d) => {
+          list.push(d.data() as AssignedBoss);
+        });
+        onBossesChange(list);
+      },
+      (err) => {
+        onError?.(err);
+        handleFirestoreError(err, OperationType.GET, COLLECTIONS.BOSSES);
+      }
+    );
+  }
+
   return () => {
     unsubEmployees();
     unsubAttendance();
     unsubAdvances();
     unsubMessages();
     unsubManagers?.();
+    unsubBosses?.();
   };
+}
+
+export function onBossesChange(callback: (bosses: AssignedBoss[]) => void) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.BOSSES),
+    (snapshot) => {
+      const list: AssignedBoss[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as AssignedBoss);
+      });
+      callback(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, COLLECTIONS.BOSSES);
+    }
+  );
 }

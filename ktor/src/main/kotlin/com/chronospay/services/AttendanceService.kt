@@ -16,6 +16,20 @@ object AttendanceService {
     }
 
     /**
+     * Determines whether clockIn is past the scheduled duty start time (accounting for optional grace period).
+     */
+    fun isShiftLate(
+        clockIn: String,
+        dutyStartTime: String = "09:00",
+        gracePeriodMinutes: Int = 0
+    ): Boolean {
+        if (!isValidTimeFormat(clockIn) || !isValidTimeFormat(dutyStartTime)) return false
+        val tIn = SalaryEngine.parseTimeToDecimal(clockIn)
+        val dStart = SalaryEngine.parseTimeToDecimal(dutyStartTime) + (gracePeriodMinutes / 60.0)
+        return tIn > dStart
+    }
+
+    /**
      * Creates and evaluates a new attendance record.
      */
     fun logShift(

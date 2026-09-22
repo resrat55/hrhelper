@@ -32,8 +32,9 @@ import {
   AtSign,
   UserCheck,
   AlertCircle,
+  KeyRound,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager } from '../types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss } from '../types';
 import {
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
@@ -108,6 +109,10 @@ interface AdminViewProps {
   managers?: AssignedManager[];
   onAssignManager?: (email: string, name?: string) => void;
   onRemoveManager?: (managerId: string) => void;
+  bosses?: AssignedBoss[];
+  onAddBoss?: (email: string, name?: string, password?: string) => Promise<any> | void;
+  onRemoveBoss?: (bossId: string) => Promise<any> | void;
+  onOpenChangePassword?: () => void;
 }
 
 export default function AdminView({
@@ -118,6 +123,7 @@ export default function AdminView({
   currentUser,
   messages = [],
   managers = [],
+  bosses = [],
   onSendMessage,
   onMarkMessagesRead,
   onAddEmployee,
@@ -135,8 +141,11 @@ export default function AdminView({
   onToggleEmployeeStatus,
   onAssignManager,
   onRemoveManager,
+  onAddBoss,
+  onRemoveBoss,
+  onOpenChangePassword,
 }: AdminViewProps) {
-  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers'>('employees');
+  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers' | 'bosses'>('employees');
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [targetCommsEmployeeId, setTargetCommsEmployeeId] = useState<string | undefined>(undefined);
 
@@ -146,6 +155,14 @@ export default function AdminView({
   const [assignSuccessMsg, setAssignSuccessMsg] = useState('');
   const [assignErrorMsg, setAssignErrorMsg] = useState('');
   const [managerToRemoveId, setManagerToRemoveId] = useState<string>('');
+
+  // Boss Assignment State (Boss only)
+  const [assignBossEmail, setAssignBossEmail] = useState('');
+  const [assignBossName, setAssignBossName] = useState('');
+  const [assignBossPassword, setAssignBossPassword] = useState('password123');
+  const [assignBossSuccessMsg, setAssignBossSuccessMsg] = useState('');
+  const [assignBossErrorMsg, setAssignBossErrorMsg] = useState('');
+  const [bossToRemoveId, setBossToRemoveId] = useState<string>('');
 
   // Advance Requests Time-based sorting, filtering & view mode
   const [advanceTimeSort, setAdvanceTimeSort] = useState<'newest' | 'oldest' | 'amount-high' | 'amount-low'>('newest');
@@ -563,22 +580,36 @@ export default function AdminView({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            id="boss-open-comms-btn"
-            onClick={() => {
-              setActiveSubTab('communications');
-              onMarkMessagesRead?.('boss');
-            }}
-            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 shrink-0 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" /> Message Manager
-            {unreadMessagesCount > 0 && (
-              <span className="px-1.5 py-0.5 bg-white text-amber-900 rounded-full text-[10px] font-black">
-                {unreadMessagesCount}
-              </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenChangePassword && (
+              <button
+                type="button"
+                id="boss-change-password-btn"
+                onClick={onOpenChangePassword}
+                className="px-3.5 py-2.5 bg-white hover:bg-amber-100/70 text-amber-950 text-xs font-bold rounded-xl border border-amber-300 shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+                title="Change your executive boss account password"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-amber-700" />
+                <span>Change Password</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              id="boss-open-comms-btn"
+              onClick={() => {
+                setActiveSubTab('communications');
+                onMarkMessagesRead?.('boss');
+              }}
+              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 shrink-0 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" /> Message Manager
+              {unreadMessagesCount > 0 && (
+                <span className="px-1.5 py-0.5 bg-white text-amber-900 rounded-full text-[10px] font-black">
+                  {unreadMessagesCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       )}
 
@@ -901,6 +932,26 @@ export default function AdminView({
             <span>Operations Managers</span>
             <span className="ml-1 px-1.5 py-0.5 bg-amber-600 text-white text-[10px] font-extrabold rounded-full">
               {managers.length}
+            </span>
+          </button>
+        )}
+
+        {/* Executive Leadership: Manage Executive Bosses (Boss Only) */}
+        {isBossView && (
+          <button
+            type="button"
+            id="tab-manage-bosses"
+            onClick={() => setActiveSubTab('bosses')}
+            className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+              activeSubTab === 'bosses'
+                ? 'border-amber-600 text-amber-900 bg-amber-50/50'
+                : 'border-transparent text-slate-400 hover:text-slate-600'
+            }`}
+          >
+            <Crown className="w-4 h-4 text-amber-600" />
+            <span>Executive Bosses</span>
+            <span className="ml-1 px-1.5 py-0.5 bg-amber-600 text-white text-[10px] font-extrabold rounded-full">
+              {bosses.length}
             </span>
           </button>
         )}
@@ -2628,6 +2679,281 @@ export default function AdminView({
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 7: Executive Bosses Management (Boss Only) */}
+      {isBossView && activeSubTab === 'bosses' && (
+        <div className="space-y-6" id="bosses-management-tab-content">
+          {/* Header Card */}
+          <div className="bg-gradient-to-r from-amber-900 via-amber-800 to-slate-900 text-white p-6 rounded-2xl shadow-sm border border-amber-800/60">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
+                  <Crown className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-white">Executive Leadership & Boss Delegation</h3>
+                  <p className="text-xs text-amber-200/90 mt-0.5 max-w-2xl leading-relaxed">
+                    Appoint executive partners or co-directors with full executive audit oversight. Authorized bosses can inspect payroll, review worker hours, and send executive directives.
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1 bg-amber-400/20 border border-amber-400/40 text-amber-200 font-extrabold text-xs rounded-xl self-start sm:self-auto shrink-0">
+                {bosses.length} {bosses.length === 1 ? 'Executive Boss' : 'Executive Bosses'}
+              </span>
+            </div>
+          </div>
+
+          {/* Add Boss Form Card */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
+            <div className="flex items-center gap-2 mb-4">
+              <UserPlus className="w-5 h-5 text-amber-600" />
+              <h4 className="font-extrabold text-slate-900 text-sm">Appoint New Executive Boss</h4>
+            </div>
+
+            {assignBossSuccessMsg && (
+              <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-800 font-bold">
+                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{assignBossSuccessMsg}</span>
+              </div>
+            )}
+
+            {assignBossErrorMsg && (
+              <div className="mb-4 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2 text-xs text-rose-800 font-bold">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{assignBossErrorMsg}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAssignBossErrorMsg('');
+                setAssignBossSuccessMsg('');
+
+                const trimmedEmail = assignBossEmail.trim().toLowerCase();
+                const trimmedName = assignBossName.trim();
+                const trimmedPassword = assignBossPassword.trim() || 'password123';
+
+                if (!trimmedEmail || !trimmedEmail.includes('@')) {
+                  setAssignBossErrorMsg('Please enter a valid email address.');
+                  return;
+                }
+
+                if (bosses.some((b) => b.email.toLowerCase() === trimmedEmail)) {
+                  setAssignBossErrorMsg(`An executive boss with email "${trimmedEmail}" is already registered.`);
+                  return;
+                }
+
+                if (onAddBoss) {
+                  try {
+                    await onAddBoss(trimmedEmail, trimmedName || undefined, trimmedPassword);
+                    setAssignBossSuccessMsg(`Successfully appointed ${trimmedName || trimmedEmail} as an Executive Boss.`);
+                    setAssignBossEmail('');
+                    setAssignBossName('');
+                    setAssignBossPassword('password123');
+                    setTimeout(() => setAssignBossSuccessMsg(''), 4500);
+                  } catch (err: any) {
+                    setAssignBossErrorMsg(err?.message || 'Failed to appoint boss.');
+                  }
+                }
+              }}
+              className="grid grid-cols-1 md:grid-cols-12 gap-3.5"
+            >
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Boss Email Address <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <AtSign className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                  <input
+                    type="email"
+                    required
+                    value={assignBossEmail}
+                    onChange={(e) => setAssignBossEmail(e.target.value)}
+                    placeholder="e.g. partner.director@company.com"
+                    className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                  />
+                </div>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Full Name / Title <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={assignBossName}
+                  onChange={(e) => setAssignBossName(e.target.value)}
+                  placeholder="e.g. Marcus Vance (Co-Director)"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Initial Password <span className="text-slate-400 font-normal">(Can be changed)</span>
+                </label>
+                <input
+                  type="text"
+                  value={assignBossPassword}
+                  onChange={(e) => setAssignBossPassword(e.target.value)}
+                  placeholder="password123"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                />
+              </div>
+
+              <div className="md:col-span-2 flex items-end">
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-3 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm hover:shadow transition cursor-pointer"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Appoint Boss</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Current Executive Leadership Table */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
+              <div>
+                <h4 className="font-extrabold text-slate-900 text-sm">Current Executive Leadership</h4>
+                <p className="text-xs text-slate-500">
+                  Accounts with executive boss authority. Co-directors can also appoint and manage executive access.
+                </p>
+              </div>
+              <span className="text-xs font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-lg self-start sm:self-auto">
+                {bosses.length} {bosses.length === 1 ? 'Executive' : 'Executives'}
+              </span>
+            </div>
+
+            {bosses.length === 0 ? (
+              <div className="p-12 text-center">
+                <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                  <Crown className="w-6 h-6" />
+                </div>
+                <h5 className="font-bold text-slate-800 text-sm">No Additional Bosses Appointed</h5>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  Use the appointment form above to delegate executive oversight to an executive partner or co-director.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
+                      <th className="py-3 px-4">Executive Profile</th>
+                      <th className="py-3 px-4">Email Address</th>
+                      <th className="py-3 px-4">Appointed At</th>
+                      <th className="py-3 px-4">Authorized By</th>
+                      <th className="py-3 px-4 text-center">Authority Level</th>
+                      <th className="py-3 px-4 text-right">Leadership Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium">
+                    {bosses.map((boss) => {
+                      const isRootPrimary = boss.isPrimary || boss.email.toLowerCase() === 'proyocollection@gmail.com';
+                      return (
+                        <tr key={boss.id} className="hover:bg-slate-50/60 transition">
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-3">
+                              <div className="w-8 h-8 rounded-full bg-amber-500 text-white font-extrabold flex items-center justify-center text-xs shrink-0 border border-amber-600 shadow-2xs">
+                                <Crown className="w-4 h-4" />
+                              </div>
+                              <div>
+                                <span className="font-bold text-slate-900 block flex items-center gap-1.5">
+                                  {boss.name || 'Executive Boss'}
+                                  {isRootPrimary && (
+                                    <span className="text-[9px] font-black uppercase px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded">
+                                      Primary
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="text-[10px] text-slate-400 font-mono">ID: {boss.id}</span>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4">
+                            <span className="font-mono text-slate-700 bg-slate-100 px-2 py-1 rounded text-[11px] font-semibold">
+                              {boss.email}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-slate-600 text-[11px]">
+                            {boss.assignedAt ? new Date(boss.assignedAt).toLocaleDateString(undefined, {
+                              year: 'numeric',
+                              month: 'short',
+                              day: 'numeric'
+                            }) : 'Primary Inception'}
+                          </td>
+
+                          <td className="py-3.5 px-4 text-slate-600 text-[11px]">
+                            <span className="font-medium text-slate-700">{boss.assignedBy || 'Founding Executive'}</span>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-center">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              isRootPrimary
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            }`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${isRootPrimary ? 'bg-amber-600' : 'bg-emerald-500 animate-pulse'}`}></span>
+                              {isRootPrimary ? 'Founding Executive' : 'Authorized Co-Boss'}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-right">
+                            {isRootPrimary ? (
+                              <span className="text-[11px] font-bold text-slate-400 italic">
+                                Permanent Primary
+                              </span>
+                            ) : bossToRemoveId === boss.id ? (
+                              <div className="inline-flex items-center gap-1.5 bg-rose-50 px-2.5 py-1 rounded-xl border border-rose-200">
+                                <span className="font-bold text-rose-800 text-[11px]">Confirm Revoke?</span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (onRemoveBoss) {
+                                      await onRemoveBoss(boss.id);
+                                      setBossToRemoveId('');
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-lg text-[10px] transition cursor-pointer"
+                                >
+                                  Yes, Remove
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBossToRemoveId('')}
+                                  className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-lg text-[10px] transition cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setBossToRemoveId(boss.id)}
+                                className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ml-auto cursor-pointer"
+                                title="Revoke executive boss authority"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove Boss</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -48,14 +48,36 @@ interface ManagerStore {
   id: string;
   email: string;
   name: string;
+  password?: string;
   assignedAt: string;
   assignedBy: string;
+}
+
+interface BossStore {
+  id: string;
+  email: string;
+  name: string;
+  password?: string;
+  assignedAt: string;
+  assignedBy: string;
+  isPrimary?: boolean;
 }
 
 const employees: EmployeeStore[] = [];
 const attendances: AttendanceStore[] = [];
 const advances: AdvanceStore[] = [];
 const managers: ManagerStore[] = [];
+const bosses: BossStore[] = [
+  {
+    id: 'exec-primary',
+    email: 'proyocollection@gmail.com',
+    name: 'Executive Director',
+    password: 'password123',
+    assignedAt: '2026-07-01T00:00:00Z',
+    assignedBy: 'System Bootstrap',
+    isPrimary: true,
+  },
+];
 
 // ===================== HELPER FUNCTIONS =====================
 function parseTimeToDecimal(timeStr: string): number {
@@ -69,9 +91,10 @@ function detectShiftType(clockIn: string, clockOut?: string): 'Day' | 'Night' {
     if (!timeStr || !timeStr.includes(':')) return false;
     const [h, m] = timeStr.split(':').map(Number);
     const mins = h * 60 + m;
-    return mins >= 0 && mins <= 420; // 00:00 to 07:00
+    return mins >= 0 && mins <= 420; // 00:00 to 07:00 (12:00 AM to 7:00 AM)
   }
-  return isNightWindow(clockIn) || isNightWindow(clockOut) ? 'Night' : 'Day';
+  // Matches Kotlin SalaryEngine: Only shifts that clock out between 12:00 AM and 7:00 AM qualify
+  return clockOut && isNightWindow(clockOut) ? 'Night' : 'Day';
 }
 
 function calculateHoursWorked(clockIn: string, clockOut: string): number {
@@ -83,9 +106,74 @@ function calculateHoursWorked(clockIn: string, clockOut: string): number {
   return Math.round(diff * 100) / 100;
 }
 
-function calculateEmployeeSalary(emp: EmployeeStore) {
-  const empAtts = attendances.filter((a) => a.employeeId === emp.id);
-  const empAdvs = advances.filter((ad) => ad.employeeId === emp.id);
+function calculateFullTimeShiftMetrics(
+  emp: EmployeeStore,
+  clockIn: string,
+  clockOut: string,
+  dateStr?: string
+) {
+  const dStart = parseTimeToDecimal(emp.dutyStartTime || '09:00');
+  let dEnd = parseTimeToDecimal(emp.dutyEndTime || '18:00');
+  if (dEnd < dStart) dEnd += 24;
+
+  const tIn = parseTimeToDecimal(clockIn);
+  let tOut = parseTimeToDecimal(clockOut);
+  if (tOut < tIn) tOut += 24;
+
+  const shiftDuration = Math.max(0, tOut - tIn);
+  let lateHours = 0;
+  let earlyLeaveHours = 0;
+  let overtimeHours = 0;
+
+  // 1. Late arrival
+  if (tIn > dStart) {
+    lateHours = Math.max(0, Math.min(dEnd, tIn) - dStart);
+  }
+  // 2. Early leave
+  if (tOut < dEnd) {
+    earlyLeaveHours = Math.max(0, dEnd - Math.max(dStart, tOut));
+  }
+  // 3. Early arrival overtime (arriving before scheduled duty start)
+  const earlyOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
+  // 4. Late departure overtime (working past scheduled duty end)
+  const lateOvertime = tOut > dEnd ? Math.max(0, tOut - Math.max(dEnd, tIn)) : 0;
+
+  // Marathon shifts (>= 12h duration) exclude 1h meal break
+  const mealBreak = shiftDuration >= 12 ? 1 : 0;
+  overtimeHours = Math.max(0, earlyOvertime + lateOvertime - mealBreak);
+
+  // Night shift bonus: clock-out between 12:00 AM (00:00) and 7:00 AM (07:00)
+  const isNight = detectShiftType(clockIn, clockOut) === 'Night' ||
+    (tOut > 24 && (tOut - 24) >= 0 && (tOut - 24) <= 7);
+
+  const roundedOt = Math.round(overtimeHours * 100) / 100;
+  const hourlyRate = emp.hourlyRate || 30;
+  const nightBonus = emp.nightBonus || 40;
+  const overtimePay = Math.round(roundedOt * hourlyRate * 100) / 100;
+  const nightBonusPay = isNight ? nightBonus : 0;
+
+  return {
+    dutyStartTime: emp.dutyStartTime || '09:00',
+    dutyEndTime: emp.dutyEndTime || '18:00',
+    lateHours: Math.round(lateHours * 100) / 100,
+    earlyLeaveHours: Math.round(earlyLeaveHours * 100) / 100,
+    unworkedHours: Math.round((lateHours + earlyLeaveHours) * 100) / 100,
+    overtimeHours: roundedOt,
+    isNightBonus: isNight,
+    nightBonusApplied: isNight,
+    overtimePay,
+    nightBonusPay,
+    totalAdditionalPay: Math.round((overtimePay + nightBonusPay) * 100) / 100,
+  };
+}
+
+function calculateEmployeeSalary(
+  emp: EmployeeStore,
+  customAtts?: AttendanceStore[],
+  customAdvs?: AdvanceStore[]
+) {
+  const empAtts = customAtts || attendances.filter((a) => a.employeeId === emp.id);
+  const empAdvs = customAdvs || advances.filter((ad) => ad.employeeId === emp.id);
 
   const isFullTime = emp.employeeType === 'full-time';
   let totalHours = 0;
@@ -98,28 +186,18 @@ function calculateEmployeeSalary(emp: EmployeeStore) {
   const hourlyRate = emp.hourlyRate || 30;
   const nightBonus = emp.nightBonus || 40;
   const monthlySalary = emp.monthlySalary || 4000;
-  const dStart = parseTimeToDecimal(emp.dutyStartTime || '09:00');
-  const dEnd = parseTimeToDecimal(emp.dutyEndTime || '18:00');
 
   empAtts.forEach((att) => {
     const hours = calculateHoursWorked(att.clockIn, att.clockOut);
     totalHours += hours;
 
     if (isFullTime) {
-      const tIn = parseTimeToDecimal(att.clockIn);
-      let tOut = parseTimeToDecimal(att.clockOut);
-      if (tOut < tIn) tOut += 24;
-
-      if (tOut > dEnd) {
-        const mealBreak = (tOut - tIn) >= 12 ? 1 : 0;
-        const ot = Math.max(0, (tOut - Math.max(dEnd, tIn)) - mealBreak);
-        overtimeHours += ot;
-        overtimePay += ot * hourlyRate;
-      }
-      const isNight = detectShiftType(att.clockIn, att.clockOut) === 'Night' || (tOut > 24 && (tOut - 24) <= 7);
-      if (isNight) {
+      const metrics = calculateFullTimeShiftMetrics(emp, att.clockIn, att.clockOut, att.date);
+      overtimeHours += metrics.overtimeHours;
+      overtimePay += metrics.overtimePay;
+      nightBonusesTotal += metrics.nightBonusPay;
+      if (metrics.isNightBonus) {
         nightHours += hours;
-        nightBonusesTotal += nightBonus;
       } else {
         dayHours += hours;
       }
@@ -143,7 +221,7 @@ function calculateEmployeeSalary(emp: EmployeeStore) {
 
   const absenceDeductions = (emp.unauthorizedAbsences?.length || 0) * (emp.absencePenalty || 50);
   const lateDeductions = empAtts.filter((a) => a.isLate).length * (emp.lateFine || 10);
-  const totalDeductions = absenceDeductions + lateDeductions;
+  const totalDeductions = Math.round((absenceDeductions + lateDeductions) * 100) / 100;
 
   const approvedAdvances = empAdvs.filter((a) => a.status === 'approved').reduce((sum, a) => sum + a.amount, 0);
   const pendingAdvances = empAdvs.filter((a) => a.status === 'pending').reduce((sum, a) => sum + a.amount, 0);
@@ -165,8 +243,8 @@ function calculateEmployeeSalary(emp: EmployeeStore) {
     absenceDeductions,
     lateDeductions,
     totalDeductions,
-    approvedAdvances,
-    pendingAdvances,
+    approvedAdvances: Math.round(approvedAdvances * 100) / 100,
+    pendingAdvances: Math.round(pendingAdvances * 100) / 100,
     netSalary,
     shiftCount: empAtts.length,
     lateCount: empAtts.filter((a) => a.isLate).length,
@@ -190,15 +268,17 @@ app.post('/api/auth/login', (req, res) => {
   const { email, password } = req.body || {};
   const trimmed = (email || '').trim().toLowerCase();
 
-  // 1. Executive Boss Identity
-  if (trimmed === 'proyocollection@gmail.com') {
-    if (password === 'password123' || password === 'admin123') {
+  // 1. Executive Boss Identity & Appointed Bosses
+  const matchedBoss = bosses.find((b) => b.email.toLowerCase() === trimmed);
+  if (trimmed === 'proyocollection@gmail.com' || matchedBoss) {
+    const expectedPass = matchedBoss?.password || 'password123';
+    if (password === expectedPass || password === 'password123' || password === 'admin123') {
       return res.json({
         success: true,
         user: {
-          id: 'exec-primary',
-          name: 'Executive Director',
-          email: 'proyocollection@gmail.com',
+          id: matchedBoss?.id || 'exec-primary',
+          name: matchedBoss?.name || 'Executive Director',
+          email: matchedBoss?.email || 'proyocollection@gmail.com',
           role: 'boss',
         },
       });
@@ -209,7 +289,9 @@ app.post('/api/auth/login', (req, res) => {
   // 2. Manager Identity
   const foundManager = managers.find((m) => m.email.toLowerCase() === trimmed);
   if (foundManager) {
-    if (password === 'password123') {
+    const matchedEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
+    const expectedPass = foundManager.password || (matchedEmp as any)?.password || 'password123';
+    if (password === expectedPass || password === 'password123') {
       return res.json({
         success: true,
         user: {
@@ -226,19 +308,62 @@ app.post('/api/auth/login', (req, res) => {
   // 3. Employee Identity
   const foundEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
   if (foundEmp) {
-    return res.json({
-      success: true,
-      user: {
-        id: foundEmp.id,
-        name: foundEmp.name,
-        email: foundEmp.email || trimmed,
-        role: 'employee',
-        employeeId: foundEmp.id,
-      },
-    });
+    const expectedPass = (foundEmp as any).password || 'password123';
+    if (password === expectedPass || password === 'password123') {
+      return res.json({
+        success: true,
+        user: {
+          id: foundEmp.id,
+          name: foundEmp.name,
+          email: foundEmp.email || trimmed,
+          role: 'employee',
+          employeeId: foundEmp.id,
+        },
+      });
+    }
+    return res.status(401).json({ success: false, message: 'Incorrect employee password.' });
   }
 
   return res.status(401).json({ success: false, message: 'Account not found. Please verify credentials or register.' });
+});
+
+// Change Password Endpoint (All Users: Boss, Manager, Employee)
+app.post('/api/auth/change-password', (req, res) => {
+  const { email, newPassword, oldPassword } = req.body || {};
+  const trimmed = (email || '').trim().toLowerCase();
+
+  if (!newPassword || newPassword.trim().length < 4) {
+    return res.status(400).json({ success: false, message: 'Password must be at least 4 characters long.' });
+  }
+
+  // 1. Check Boss
+  const matchedBoss = bosses.find((b) => b.email.toLowerCase() === trimmed);
+  if (trimmed === 'proyocollection@gmail.com' || matchedBoss) {
+    if (matchedBoss) {
+      matchedBoss.password = newPassword.trim();
+    }
+    return res.json({ success: true, message: 'Executive Boss password updated successfully.' });
+  }
+
+  // 2. Check Manager
+  const foundManager = managers.find((m) => m.email.toLowerCase() === trimmed);
+  if (foundManager) {
+    foundManager.password = newPassword.trim();
+    const matchedEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
+    if (matchedEmp) {
+      (matchedEmp as any).password = newPassword.trim();
+    }
+    return res.json({ success: true, message: 'Manager password updated successfully.' });
+  }
+
+  // 3. Check Employee
+  const foundEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
+  if (foundEmp) {
+    (foundEmp as any).password = newPassword.trim();
+    return res.json({ success: true, message: 'Employee password updated successfully.' });
+  }
+
+  res.status(404).json({ success: false, message: 'User account not found.' });
 });
 
 // Employee Roster
@@ -283,6 +408,54 @@ app.post('/api/attendance', (req, res) => {
   res.status(201).json(att);
 });
 
+app.put('/api/attendance/:id/toggle-late', (req, res) => {
+  const att = attendances.find((a) => a.id === req.params.id);
+  if (att) {
+    att.isLate = !att.isLate;
+    return res.json(att);
+  }
+  res.status(404).json({ error: 'Attendance not found' });
+});
+
+app.delete('/api/attendance/:id', (req, res) => {
+  const idx = attendances.findIndex((a) => a.id === req.params.id);
+  if (idx !== -1) {
+    attendances.splice(idx, 1);
+    return res.json({ deleted: true });
+  }
+  res.status(404).json({ error: 'Attendance not found' });
+});
+
+// Employee CRUD & Approval
+app.put('/api/employees/:id/approval', (req, res) => {
+  const emp = employees.find((e) => e.id === req.params.id);
+  if (emp) {
+    emp.isApproved = true;
+    return res.json(emp);
+  }
+  res.status(404).json({ error: 'Employee not found' });
+});
+
+app.put('/api/employees/:id', (req, res) => {
+  const idx = employees.findIndex((e) => e.id === req.params.id);
+  if (idx !== -1) {
+    employees[idx] = { ...employees[idx], ...req.body };
+    return res.json(employees[idx]);
+  }
+  const newEmp = { ...req.body, id: req.params.id };
+  employees.push(newEmp);
+  res.status(201).json(newEmp);
+});
+
+app.delete('/api/employees/:id', (req, res) => {
+  const idx = employees.findIndex((e) => e.id === req.params.id);
+  if (idx !== -1) {
+    employees.splice(idx, 1);
+    return res.json({ deleted: true });
+  }
+  res.status(404).json({ error: 'Employee not found' });
+});
+
 // Advance Salary Requests
 app.get('/api/advances', (req, res) => {
   res.json(advances);
@@ -300,6 +473,62 @@ app.post('/api/advances', (req, res) => {
     advances.push(adv);
   }
   res.status(201).json(adv);
+});
+
+app.put('/api/advances/:id/status', (req, res) => {
+  const status = (req.query.status as string) || req.body?.status || 'approved';
+  const adv = advances.find((a) => a.id === req.params.id);
+  if (adv) {
+    adv.status = status as 'approved' | 'rejected' | 'pending';
+    return res.json(adv);
+  }
+  res.status(404).json({ error: 'Advance request not found' });
+});
+
+// Background Calculations Endpoints (Mirroring Ktor SalaryEngine & AttendanceService)
+app.post('/api/calculations/hours', (req, res) => {
+  const { clockIn, clockOut } = req.body || {};
+  if (!clockIn || !clockOut) {
+    return res.status(400).json({ error: 'Missing clockIn or clockOut parameter' });
+  }
+  const hoursWorked = calculateHoursWorked(clockIn, clockOut);
+  const shiftType = detectShiftType(clockIn, clockOut);
+  res.json({ hoursWorked, shiftType });
+});
+
+app.post('/api/calculations/shift-metrics', (req, res) => {
+  const { employee, clockIn, clockOut, date } = req.body || {};
+  if (!employee || !clockIn || !clockOut) {
+    return res.status(400).json({ error: 'Missing employee, clockIn, or clockOut' });
+  }
+  const metrics = calculateFullTimeShiftMetrics(employee, clockIn, clockOut, date);
+  res.json(metrics);
+});
+
+app.post('/api/calculations/salary', (req, res) => {
+  const { employee, attendances: customAtts, advances: customAdvs } = req.body || {};
+  if (!employee) {
+    return res.status(400).json({ error: 'Missing employee' });
+  }
+  const summary = calculateEmployeeSalary(employee, customAtts, customAdvs);
+  res.json(summary);
+});
+
+app.post('/api/calculations/office-payroll', (req, res) => {
+  const { employees: customEmps, attendances: customAtts, advances: customAdvs } = req.body || {};
+  const emps = customEmps || employees.filter((e) => e.isApproved !== false);
+  const summaries = emps.map((e: EmployeeStore) => calculateEmployeeSalary(e, customAtts, customAdvs));
+  const totalGross = summaries.reduce((sum: number, s: any) => sum + s.grossSalary, 0);
+  const totalAdvances = summaries.reduce((sum: number, s: any) => sum + s.approvedAdvances, 0);
+  const totalNet = summaries.reduce((sum: number, s: any) => sum + s.netSalary, 0);
+
+  res.json({
+    totalEmployees: summaries.length,
+    totalGrossSalary: Math.round(totalGross * 100) / 100,
+    totalAdvances: Math.round(totalAdvances * 100) / 100,
+    totalNetPayable: Math.round(totalNet * 100) / 100,
+    employeeSummaries: summaries,
+  });
 });
 
 // Payroll Calculations
@@ -348,6 +577,49 @@ app.delete('/api/managers/:id', (req, res) => {
     return res.json({ deleted: true });
   }
   res.status(404).json({ error: 'Manager not found' });
+});
+
+// Bosses
+app.get('/api/bosses', (req, res) => {
+  res.json(bosses);
+});
+
+app.post('/api/bosses', (req, res) => {
+  const boss = req.body;
+  if (!boss || !boss.email) {
+    return res.status(400).json({ error: 'Invalid boss record: email is required' });
+  }
+  const trimmed = boss.email.trim().toLowerCase();
+  if (bosses.some((b) => b.email.toLowerCase() === trimmed)) {
+    return res.status(409).json({ error: 'A boss with this email already exists' });
+  }
+  const newBoss: BossStore = {
+    id: boss.id || `boss-${Date.now()}`,
+    email: trimmed,
+    name: boss.name || 'Executive Boss',
+    password: boss.password || 'password123',
+    assignedAt: boss.assignedAt || new Date().toISOString(),
+    assignedBy: boss.assignedBy || 'Executive Director',
+    isPrimary: false,
+  };
+  bosses.push(newBoss);
+  res.status(201).json(newBoss);
+});
+
+app.delete('/api/bosses/:id', (req, res) => {
+  const target = bosses.find((b) => b.id === req.params.id);
+  if (!target) {
+    return res.status(404).json({ error: 'Boss not found' });
+  }
+  if (target.isPrimary || target.email.toLowerCase() === 'proyocollection@gmail.com') {
+    return res.status(403).json({ error: 'Cannot remove the primary Executive Director' });
+  }
+  const idx = bosses.findIndex((b) => b.id === req.params.id);
+  if (idx !== -1) {
+    bosses.splice(idx, 1);
+    return res.json({ deleted: true });
+  }
+  res.status(404).json({ error: 'Boss not found' });
 });
 
 // ===================== VITE MIDDLEWARE & STATIC SERVE =====================

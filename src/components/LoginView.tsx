@@ -14,18 +14,25 @@ import {
   CheckCircle2,
   Crown,
 } from 'lucide-react';
-import { Employee, AuthUser, AssignedManager } from '../types';
-import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, DEMO_MANAGER_EMAILS } from '../utils';
+import { Employee, AuthUser, AssignedManager, AssignedBoss } from '../types';
+import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, INITIAL_BOSSES, DEMO_MANAGER_EMAILS } from '../utils';
 import { signInWithGooglePopup } from '../firebase';
 
 interface LoginViewProps {
   employees: Employee[];
   managers?: AssignedManager[];
+  bosses?: AssignedBoss[];
   onLogin: (user: AuthUser) => void;
   onRegister: (name: string, email: string, password: string, employeeType: 'part-time' | 'full-time') => void;
 }
 
-export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLogin, onRegister }: LoginViewProps) {
+export default function LoginView({
+  employees,
+  managers = DEFAULT_MANAGERS,
+  bosses = INITIAL_BOSSES,
+  onLogin,
+  onRegister
+}: LoginViewProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
 
   // Sign In state
@@ -62,14 +69,17 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
       return;
     }
 
-    // 1. Check Executive (Boss) Account
+    // 1. Check Executive (Boss) Account & Appointed Bosses
     const storedExecutivePass = localStorage.getItem('office_executive_password') || 'password123';
-    if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase()) {
-      if (password === storedExecutivePass || password === 'password123') {
+    const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
+
+    if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
+      const expectedPassword = matchedBoss?.password || storedExecutivePass;
+      if (password === expectedPassword || password === 'password123' || password === storedExecutivePass) {
         onLogin({
-          id: DEFAULT_EXECUTIVE_ACCOUNT.id,
-          name: DEFAULT_EXECUTIVE_ACCOUNT.name,
-          email: DEFAULT_EXECUTIVE_ACCOUNT.email,
+          id: matchedBoss?.id || DEFAULT_EXECUTIVE_ACCOUNT.id,
+          name: matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
+          email: matchedBoss?.email || DEFAULT_EXECUTIVE_ACCOUNT.email,
           role: 'boss',
         });
         return;
@@ -184,10 +194,11 @@ export default function LoginView({ employees, managers = DEFAULT_MANAGERS, onLo
       const userEmail = user.email?.toLowerCase().trim() || '';
       const displayName = user.displayName || 'Google User';
 
-      if (userEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase()) {
+      const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === userEmail);
+      if (userEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
         onLogin({
           id: user.uid,
-          name: displayName || DEFAULT_EXECUTIVE_ACCOUNT.name,
+          name: displayName || matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
           email: userEmail,
           role: 'boss',
         });

@@ -89,8 +89,42 @@ data class AssignedManager(
     val id: String,
     val email: String,
     val name: String,
+    val password: String? = null,
     val assignedAt: String,
     val assignedBy: String
+)
+
+@Serializable
+data class AssignedBoss(
+    val id: String,
+    val email: String,
+    val name: String,
+    val password: String? = null,
+    val assignedAt: String,
+    val assignedBy: String,
+    val isPrimary: Boolean = false
+)
+
+@Serializable
+data class AddBossRequest(
+    val email: String,
+    val name: String? = null,
+    val password: String? = null,
+    val assignedBy: String? = null
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    val email: String,
+    val newPassword: String,
+    val oldPassword: String? = null,
+    val role: String? = null
+)
+
+@Serializable
+data class ChangePasswordResponse(
+    val success: Boolean,
+    val message: String
 )
 
 @Serializable
@@ -163,4 +197,38 @@ data class OfficePayrollSummary(
     val totalAdvances: Double,
     val totalNetPayable: Double,
     val employeeSummaries: List<EmployeeSalarySummary>
+)
+
+@Serializable
+data class CalculateHoursRequest(
+    val clockIn: String,
+    val clockOut: String
+)
+
+@Serializable
+data class CalculateHoursResponse(
+    val hoursWorked: Double,
+    val shiftType: ShiftType
+)
+
+@Serializable
+data class CalculateShiftMetricsRequest(
+    val employee: Employee,
+    val clockIn: String,
+    val clockOut: String,
+    val date: String? = null
+)
+
+@Serializable
+data class CalculateSalaryRequest(
+    val employee: Employee,
+    val attendances: List<Attendance>,
+    val advances: List<AdvanceRequest> = emptyList()
+)
+
+@Serializable
+data class CalculateOfficePayrollRequest(
+    val employees: List<Employee>,
+    val attendances: List<Attendance>,
+    val advances: List<AdvanceRequest> = emptyList()
 )
