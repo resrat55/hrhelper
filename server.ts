@@ -272,7 +272,8 @@ app.post('/api/auth/login', (req, res) => {
   const matchedBoss = bosses.find((b) => b.email.toLowerCase() === trimmed);
   if (trimmed === 'proyocollection@gmail.com' || matchedBoss) {
     const expectedPass = matchedBoss?.password || 'password123';
-    if (password === expectedPass || password === 'password123' || password === 'admin123') {
+    // STRICT: Only allow the exact expected password. Never allow old or default password after change!
+    if (password === expectedPass) {
       return res.json({
         success: true,
         user: {
@@ -291,7 +292,8 @@ app.post('/api/auth/login', (req, res) => {
   if (foundManager) {
     const matchedEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
     const expectedPass = foundManager.password || (matchedEmp as any)?.password || 'password123';
-    if (password === expectedPass || password === 'password123') {
+    // STRICT: Only allow exact password
+    if (password === expectedPass) {
       return res.json({
         success: true,
         user: {
@@ -309,7 +311,8 @@ app.post('/api/auth/login', (req, res) => {
   const foundEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
   if (foundEmp) {
     const expectedPass = (foundEmp as any).password || 'password123';
-    if (password === expectedPass || password === 'password123') {
+    // STRICT: Only allow exact password
+    if (password === expectedPass) {
       return res.json({
         success: true,
         user: {
@@ -332,15 +335,39 @@ app.post('/api/auth/change-password', (req, res) => {
   const { email, newPassword, oldPassword } = req.body || {};
   const trimmed = (email || '').trim().toLowerCase();
 
+  // User MUST enter old password
+  if (!oldPassword || oldPassword.trim().length === 0) {
+    return res.status(400).json({ success: false, message: 'You must enter your old password to change your password.' });
+  }
+
   if (!newPassword || newPassword.trim().length < 4) {
     return res.status(400).json({ success: false, message: 'Password must be at least 4 characters long.' });
+  }
+
+  if (oldPassword === newPassword) {
+    return res.status(400).json({ success: false, message: 'New password must be different from your old password.' });
   }
 
   // 1. Check Boss
   const matchedBoss = bosses.find((b) => b.email.toLowerCase() === trimmed);
   if (trimmed === 'proyocollection@gmail.com' || matchedBoss) {
+    const activeCurrent = matchedBoss?.password || 'password123';
+    if (oldPassword !== activeCurrent) {
+      return res.status(401).json({ success: false, message: 'Incorrect old password.' });
+    }
+
     if (matchedBoss) {
       matchedBoss.password = newPassword.trim();
+    } else {
+      bosses.push({
+        id: 'exec-primary',
+        email: trimmed,
+        name: 'Executive Director',
+        password: newPassword.trim(),
+        assignedAt: new Date().toISOString(),
+        assignedBy: 'System Bootstrap',
+        isPrimary: true,
+      });
     }
     return res.json({ success: true, message: 'Executive Boss password updated successfully.' });
   }
@@ -348,8 +375,13 @@ app.post('/api/auth/change-password', (req, res) => {
   // 2. Check Manager
   const foundManager = managers.find((m) => m.email.toLowerCase() === trimmed);
   if (foundManager) {
-    foundManager.password = newPassword.trim();
     const matchedEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
+    const activeCurrent = foundManager.password || (matchedEmp as any)?.password || 'password123';
+    if (oldPassword !== activeCurrent) {
+      return res.status(401).json({ success: false, message: 'Incorrect old password.' });
+    }
+
+    foundManager.password = newPassword.trim();
     if (matchedEmp) {
       (matchedEmp as any).password = newPassword.trim();
     }
@@ -359,6 +391,11 @@ app.post('/api/auth/change-password', (req, res) => {
   // 3. Check Employee
   const foundEmp = employees.find((e) => (e.email || '').toLowerCase() === trimmed);
   if (foundEmp) {
+    const activeCurrent = (foundEmp as any).password || 'password123';
+    if (oldPassword !== activeCurrent) {
+      return res.status(401).json({ success: false, message: 'Incorrect old password.' });
+    }
+
     (foundEmp as any).password = newPassword.trim();
     return res.json({ success: true, message: 'Employee password updated successfully.' });
   }
@@ -566,6 +603,13 @@ app.post('/api/managers', (req, res) => {
   if (!mgr || !mgr.id) {
     return res.status(400).json({ error: 'Invalid manager record' });
   }
+  const existingIdx = managers.findIndex(
+    (m) => m.id === mgr.id || (mgr.email && m.email?.toLowerCase() === mgr.email.toLowerCase())
+  );
+  if (existingIdx !== -1) {
+    managers[existingIdx] = { ...managers[existingIdx], ...mgr };
+    return res.json(managers[existingIdx]);
+  }
   managers.push(mgr);
   res.status(201).json(mgr);
 });
@@ -590,8 +634,11 @@ app.post('/api/bosses', (req, res) => {
     return res.status(400).json({ error: 'Invalid boss record: email is required' });
   }
   const trimmed = boss.email.trim().toLowerCase();
-  if (bosses.some((b) => b.email.toLowerCase() === trimmed)) {
-    return res.status(409).json({ error: 'A boss with this email already exists' });
+  const existingIdx = bosses.findIndex(
+    (b) => b.email.toLowerCase() === trimmed || (boss.id && b.id === boss.id)
+  );
+  if (existingIdx !== -1) {
+    return res.json(bosses[existingIdx]);
   }
   const newBoss: BossStore = {
     id: boss.id || `boss-${Date.now()}`,

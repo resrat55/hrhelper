@@ -55,14 +55,34 @@ fun Route.apiRoutes() {
             }
         }
 
-        // Change Password Route (All Users: Boss, Manager, Employee)
+        /*// Change Password Route (All Users: Boss, Manager, Employee)
         post("/auth/change-password") {
             val req = call.receive<ChangePasswordRequest>()
             val trimmedEmail = req.email.trim().lowercase()
 
+            if (req.oldPassword.isNullOrBlank()) {
+                call.respond(HttpStatusCode.BadRequest, ChangePasswordResponse(success = false, message = "You must enter your old password to change your password."))
+                return@post
+            }
+
+            if (req.newPassword.trim().length < 4) {
+                call.respond(HttpStatusCode.BadRequest, ChangePasswordResponse(success = false, message = "New password must be at least 4 characters long."))
+                return@post
+            }
+
+            if (req.oldPassword == req.newPassword) {
+                call.respond(HttpStatusCode.BadRequest, ChangePasswordResponse(success = false, message = "New password must be different from your old password."))
+                return@post
+            }
+
             // 1. Check Boss
             val bossIdx = bossStore.indexOfFirst { it.email.trim().equals(trimmedEmail, ignoreCase = true) }
             if (bossIdx != -1 || trimmedEmail == AuthService.EXECUTIVE_EMAIL.lowercase()) {
+                val currentPass = if (bossIdx != -1) (bossStore[bossIdx].password ?: "password123") else "password123"
+                if (req.oldPassword != currentPass) {
+                    call.respond(HttpStatusCode.Unauthorized, ChangePasswordResponse(success = false, message = "Incorrect old password."))
+                    return@post
+                }
                 if (bossIdx != -1) {
                     bossStore[bossIdx] = bossStore[bossIdx].copy(password = req.newPassword)
                 }
@@ -73,6 +93,11 @@ fun Route.apiRoutes() {
             // 2. Check Manager
             val mgrIdx = managerStore.indexOfFirst { it.email.trim().equals(trimmedEmail, ignoreCase = true) }
             if (mgrIdx != -1) {
+                val currentPass = managerStore[mgrIdx].password ?: "password123"
+                if (req.oldPassword != currentPass) {
+                    call.respond(HttpStatusCode.Unauthorized, ChangePasswordResponse(success = false, message = "Incorrect old password."))
+                    return@post
+                }
                 managerStore[mgrIdx] = managerStore[mgrIdx].copy(password = req.newPassword)
                 val empIdx = employeesStore.indexOfFirst { (it.email ?: "").trim().equals(trimmedEmail, ignoreCase = true) }
                 if (empIdx != -1) {
@@ -85,13 +110,108 @@ fun Route.apiRoutes() {
             // 3. Check Employee
             val empIdx = employeesStore.indexOfFirst { (it.email ?: "").trim().equals(trimmedEmail, ignoreCase = true) }
             if (empIdx != -1) {
+                val currentPass = employeesStore[empIdx].password ?: "password123"
+                if (req.oldPassword != currentPass) {
+                    call.respond(HttpStatusCode.Unauthorized, ChangePasswordResponse(success = false, message = "Incorrect old password."))
+                    return@post
+                }
                 employeesStore[empIdx] = employeesStore[empIdx].copy(password = req.newPassword)
                 call.respond(HttpStatusCode.OK, ChangePasswordResponse(success = true, message = "Employee password updated successfully"))
                 return@post
             }
 
             call.respond(HttpStatusCode.NotFound, ChangePasswordResponse(success = false, message = "Account not found"))
+        }*/
+
+        // Change Password Route (All Users: Boss, Manager, Employee)
+post("/auth/change-password") {
+    val req = call.receive<ChangePasswordRequest>()
+    val trimmedEmail = req.email.trim().lowercase()
+
+    if (req.oldPassword.isNullOrBlank()) {
+        call.respond(
+            HttpStatusCode.BadRequest,
+            ChangePasswordResponse(success = false, message = "You must enter your old password to change your password.")
+        )
+        return@post
+    }
+    if (req.newPassword.trim().length < 4) {
+        call.respond(
+            HttpStatusCode.BadRequest,
+            ChangePasswordResponse(success = false, message = "New password must be at least 4 characters long.")
+        )
+        return@post
+    }
+    if (req.oldPassword == req.newPassword) {
+        call.respond(
+            HttpStatusCode.BadRequest,
+            ChangePasswordResponse(success = false, message = "New password must be different from your old password.")
+        )
+        return@post
+    }
+
+    var accountFound = false
+    val newPass = req.newPassword.trim()
+
+    // 1. Check Executive Director & Boss Accounts
+    val bossIdx = bossStore.indexOfFirst { it.email.trim().equals(trimmedEmail, ignoreCase = true) }
+    if (bossIdx != -1 || trimmedEmail == AuthService.EXECUTIVE_EMAIL.lowercase()) {
+        val currentPass = if (bossIdx != -1) (bossStore[bossIdx].password ?: "password123") else "password123"
+        if (req.oldPassword != currentPass) {
+            call.respond(HttpStatusCode.Unauthorized, ChangePasswordResponse(success = false, message = "Incorrect old password."))
+            return@post
         }
+        accountFound = true
+        if (bossIdx != -1) {
+            bossStore[bossIdx] = bossStore[bossIdx].copy(password = newPass)
+        } else {
+            bossStore.add(
+                AssignedBoss(
+                    id = "exec-primary",
+                    email = AuthService.EXECUTIVE_EMAIL,
+                    name = "Executive Director",
+                    password = newPass,
+                    assignedAt = "2026-07-01T00:00:00Z",
+                    assignedBy = "System Bootstrap",
+                    isPrimary = true
+                )
+            )
+        }
+    }
+
+    // 2. Sync Manager Accounts with matching email
+    val mgrIdx = managerStore.indexOfFirst { it.email.trim().equals(trimmedEmail, ignoreCase = true) }
+    if (mgrIdx != -1) {
+        val currentPass = managerStore[mgrIdx].password ?: "password123"
+        if (!accountFound && req.oldPassword != currentPass) {
+            call.respond(HttpStatusCode.Unauthorized, ChangePasswordResponse(success = false, message = "Incorrect old password."))
+            return@post
+        }
+        accountFound = true
+        managerStore[mgrIdx] = managerStore[mgrIdx].copy(password = newPass)
+    }
+
+    // 3. Sync Employee Accounts with matching email
+    val empIdx = employeesStore.indexOfFirst { (it.email ?: "").trim().equals(trimmedEmail, ignoreCase = true) }
+    if (empIdx != -1) {
+        val currentPass = employeesStore[empIdx].password ?: "password123"
+        if (!accountFound && req.oldPassword != currentPass) {
+            call.respond(HttpStatusCode.Unauthorized, ChangePasswordResponse(success = false, message = "Incorrect old password."))
+            return@post
+        }
+        accountFound = true
+        employeesStore[empIdx] = employeesStore[empIdx].copy(password = newPass)
+    }
+
+    if (accountFound) {
+        call.respond(
+            HttpStatusCode.OK,
+            ChangePasswordResponse(success = true, message = "Password updated successfully across all matching accounts.")
+        )
+    } else {
+        call.respond(HttpStatusCode.NotFound, ChangePasswordResponse(success = false, message = "Account not found"))
+    }
+}
 
         // Employee Management Routes
         route("/employees") {

@@ -70,12 +70,13 @@ export default function LoginView({
     }
 
     // 1. Check Executive (Boss) Account & Appointed Bosses
-    const storedExecutivePass = localStorage.getItem('office_executive_password') || 'password123';
+    const storedExecutivePass = localStorage.getItem('office_executive_password');
     const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
 
     if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
-      const expectedPassword = matchedBoss?.password || storedExecutivePass;
-      if (password === expectedPassword || password === 'password123' || password === storedExecutivePass) {
+      // Expected password: exact current password. If changed, 'password123' is strictly invalid!
+      const expectedPassword = matchedBoss?.password || storedExecutivePass || 'password123';
+      if (password === expectedPassword) {
         onLogin({
           id: matchedBoss?.id || DEFAULT_EXECUTIVE_ACCOUNT.id,
           name: matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
@@ -98,8 +99,9 @@ export default function LoginView({
       const matchedEmployee = employees.find(
         (emp) => getEmployeeEmail(emp) === trimmedEmail
       );
-      const expectedPassword = matchedEmployee?.password || 'password123';
-      if (password === expectedPassword || password === 'password123') {
+      // Expected password: exact manager password. If changed, 'password123' is strictly invalid!
+      const expectedPassword = matchedManager.password || matchedEmployee?.password || 'password123';
+      if (password === expectedPassword) {
         onLogin({
           id: matchedManager.id,
           name: matchedManager.name || matchedEmployee?.name || 'Operations Manager',

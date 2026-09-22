@@ -112,7 +112,6 @@ interface AdminViewProps {
   bosses?: AssignedBoss[];
   onAddBoss?: (email: string, name?: string, password?: string) => Promise<any> | void;
   onRemoveBoss?: (bossId: string) => Promise<any> | void;
-  onOpenChangePassword?: () => void;
 }
 
 export default function AdminView({
@@ -143,7 +142,6 @@ export default function AdminView({
   onRemoveManager,
   onAddBoss,
   onRemoveBoss,
-  onOpenChangePassword,
 }: AdminViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers' | 'bosses'>('employees');
   const [employeeSearch, setEmployeeSearch] = useState('');
@@ -174,6 +172,39 @@ export default function AdminView({
   const activeEmployees = employees.filter((e) => e.isApproved !== false);
   const pendingEmployees = employees.filter((e) => e.isApproved === false);
   const [selectedEmpId, setSelectedEmpId] = useState<string>('');
+
+  // Deduplicated unique managers and bosses to guarantee zero React duplicate key warnings
+  const uniqueBosses = useMemo(() => {
+    const seenIds = new Set<string>();
+    const seenEmails = new Set<string>();
+    return bosses.filter((b) => {
+      if (!b) return false;
+      const id = b.id || '';
+      const email = (b.email || '').toLowerCase().trim();
+      if ((id && seenIds.has(id)) || (email && seenEmails.has(email))) {
+        return false;
+      }
+      if (id) seenIds.add(id);
+      if (email) seenEmails.add(email);
+      return true;
+    });
+  }, [bosses]);
+
+  const uniqueManagers = useMemo(() => {
+    const seenIds = new Set<string>();
+    const seenEmails = new Set<string>();
+    return managers.filter((m) => {
+      if (!m) return false;
+      const id = m.id || '';
+      const email = (m.email || '').toLowerCase().trim();
+      if ((id && seenIds.has(id)) || (email && seenEmails.has(email))) {
+        return false;
+      }
+      if (id) seenIds.add(id);
+      if (email) seenEmails.add(email);
+      return true;
+    });
+  }, [managers]);
 
   // Add Employee Form State
   const [newEmpName, setNewEmpName] = useState('');
@@ -581,18 +612,6 @@ export default function AdminView({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {onOpenChangePassword && (
-              <button
-                type="button"
-                id="boss-change-password-btn"
-                onClick={onOpenChangePassword}
-                className="px-3.5 py-2.5 bg-white hover:bg-amber-100/70 text-amber-950 text-xs font-bold rounded-xl border border-amber-300 shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
-                title="Change your executive boss account password"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-amber-700" />
-                <span>Change Password</span>
-              </button>
-            )}
             <button
               type="button"
               id="boss-open-comms-btn"
@@ -2453,7 +2472,7 @@ export default function AdminView({
 
               <div className="bg-white/10 backdrop-blur-xs px-4 py-3 rounded-xl border border-white/10 text-center sm:text-right shrink-0">
                 <span className="text-[11px] text-slate-300 font-semibold block">Active Managers</span>
-                <span className="text-2xl font-black text-amber-300 font-mono">{managers.length}</span>
+                <span className="text-2xl font-black text-amber-300 font-mono">{uniqueManagers.length}</span>
               </div>
             </div>
           </div>
@@ -2572,11 +2591,11 @@ export default function AdminView({
                 </p>
               </div>
               <span className="text-xs font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-lg self-start sm:self-auto">
-                {managers.length} Authorized {managers.length === 1 ? 'Manager' : 'Managers'}
+                {uniqueManagers.length} Authorized {uniqueManagers.length === 1 ? 'Manager' : 'Managers'}
               </span>
             </div>
 
-            {managers.length === 0 ? (
+            {uniqueManagers.length === 0 ? (
               <div className="p-12 text-center">
                 <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
                   <UserX className="w-6 h-6" />
@@ -2600,8 +2619,8 @@ export default function AdminView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {managers.map((mgr) => (
-                      <tr key={mgr.id} className="hover:bg-slate-50/60 transition">
+                    {uniqueManagers.map((mgr, idx) => (
+                      <tr key={mgr.id ? `${mgr.id}-${idx}` : `mgr-${mgr.email}-${idx}`} className="hover:bg-slate-50/60 transition">
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-3">
                             <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-extrabold flex items-center justify-center text-xs shrink-0 border border-amber-200">
@@ -2705,7 +2724,7 @@ export default function AdminView({
                 </div>
               </div>
               <span className="px-3 py-1 bg-amber-400/20 border border-amber-400/40 text-amber-200 font-extrabold text-xs rounded-xl self-start sm:self-auto shrink-0">
-                {bosses.length} {bosses.length === 1 ? 'Executive Boss' : 'Executive Bosses'}
+                {uniqueBosses.length} {uniqueBosses.length === 1 ? 'Executive Boss' : 'Executive Bosses'}
               </span>
             </div>
           </div>
@@ -2831,11 +2850,11 @@ export default function AdminView({
                 </p>
               </div>
               <span className="text-xs font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-lg self-start sm:self-auto">
-                {bosses.length} {bosses.length === 1 ? 'Executive' : 'Executives'}
+                {uniqueBosses.length} {uniqueBosses.length === 1 ? 'Executive' : 'Executives'}
               </span>
             </div>
 
-            {bosses.length === 0 ? (
+            {uniqueBosses.length === 0 ? (
               <div className="p-12 text-center">
                 <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
                   <Crown className="w-6 h-6" />
@@ -2859,10 +2878,10 @@ export default function AdminView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {bosses.map((boss) => {
+                    {uniqueBosses.map((boss, idx) => {
                       const isRootPrimary = boss.isPrimary || boss.email.toLowerCase() === 'proyocollection@gmail.com';
                       return (
-                        <tr key={boss.id} className="hover:bg-slate-50/60 transition">
+                        <tr key={boss.id ? `${boss.id}-${idx}` : `boss-${boss.email}-${idx}`} className="hover:bg-slate-50/60 transition">
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 rounded-full bg-amber-500 text-white font-extrabold flex items-center justify-center text-xs shrink-0 border border-amber-600 shadow-2xs">

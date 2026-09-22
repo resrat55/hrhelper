@@ -41,7 +41,7 @@ object AuthService {
         val matchedBoss = bosses.find { it.email.trim().equals(trimmed, ignoreCase = true) }
         if (isExecutive(trimmed) || matchedBoss != null) {
             val expectedPass = matchedBoss?.password ?: storedExecutivePassword
-            val validPass = password == expectedPass || password == storedExecutivePassword || password == "password123"
+            val validPass = password == expectedPass
             return if (validPass) {
                 AuthResponse(
                     success = true,
@@ -62,7 +62,7 @@ object AuthService {
         if (matchedManager != null) {
             val matchedEmp = employees.find { (it.email ?: "").trim().equals(trimmed, ignoreCase = true) }
             val expectedPass = matchedManager.password ?: matchedEmp?.password ?: "password123"
-            return if (password == expectedPass || password == "password123") {
+            return if (password == expectedPass) {
                 AuthResponse(
                     success = true,
                     user = AuthUser(
@@ -85,7 +85,7 @@ object AuthService {
 
         if (matchedEmployee != null) {
             val expectedPass = matchedEmployee.password ?: "password123"
-            return if (password == expectedPass || password == "password123") {
+            return if (password == expectedPass) {
                 AuthResponse(
                     success = true,
                     user = AuthUser(

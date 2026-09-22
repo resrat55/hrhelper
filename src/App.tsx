@@ -6,6 +6,8 @@ import {
   Crown,
   Server,
   KeyRound,
+  Shield,
+  User,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss } from './types';
 import {
@@ -28,7 +30,7 @@ import {
 import EmployeeView from './components/EmployeeView';
 import AdminView from './components/AdminView';
 import LoginView from './components/LoginView';
-import ChangePasswordModal from './components/ChangePasswordModal';
+import UserProfileModal from './components/UserProfileModal';
 import {
   subscribeToFirestore,
   syncEmployeeToDb,
@@ -59,6 +61,68 @@ import {
   deleteBossViaApi,
   changePasswordViaApi,
 } from './apiClient';
+
+/*export const deduplicateBosses = (list: AssignedBoss[]): AssignedBoss[] => {
+  const seenIds = new Set<string>();
+  const seenEmails = new Set<string>();
+  const result: AssignedBoss[] = [];
+  for (const b of list) {
+    if (!b) continue;
+    const id = b.id || '';
+    const email = (b.email || '').toLowerCase().trim();
+    if ((id && seenIds.has(id)) || (email && seenEmails.has(email))) {
+      continue;
+    }
+    if (id) seenIds.add(id);
+    if (email) seenEmails.add(email);
+    result.push(b);
+  }
+  return result;
+};
+
+export const deduplicateManagers = (list: AssignedManager[]): AssignedManager[] => {
+  const seenIds = new Set<string>();
+  const seenEmails = new Set<string>();
+  const result: AssignedManager[] = [];
+  for (const m of list) {
+    if (!m) continue;
+    const id = m.id || '';
+    const email = (m.email || '').toLowerCase().trim();
+    if ((id && seenIds.has(id)) || (email && seenEmails.has(email))) {
+      continue;
+    }
+    if (id) seenIds.add(id);
+    if (email) seenEmails.add(email);
+    result.push(m);
+  }
+  return result;
+};*/
+
+export const deduplicateBosses = (list: AssignedBoss[]): AssignedBoss[] => {
+  const map = new Map<string, AssignedBoss>();
+  for (const b of list) {
+    if (!b || !b.email) continue;
+    const key = b.email.toLowerCase().trim();
+    const existing = map.get(key);
+    if (!existing || (b.password && !existing.password) || b.isPrimary) {
+      map.set(key, b);
+    }
+  }
+  return Array.from(map.values());
+};
+
+export const deduplicateManagers = (list: AssignedManager[]): AssignedManager[] => {
+  const map = new Map<string, AssignedManager>();
+  for (const m of list) {
+    if (!m || !m.email) continue;
+    const key = m.email.toLowerCase().trim();
+    const existing = map.get(key);
+    if (!existing || (m.password && !existing.password)) {
+      map.set(key, m);
+    }
+  }
+  return Array.from(map.values());
+};
 
 export default function App() {
   // Authenticated user state: AuthUser | null (login required)
@@ -180,9 +244,10 @@ export default function App() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter(
+          const nonDemo = parsed.filter(
             (m) => !DEMO_MANAGER_IDS.has(m.id) && !DEMO_MANAGER_EMAILS.has(m.email?.toLowerCase())
           );
+          return deduplicateManagers(nonDemo);
         }
       } catch {
         return DEFAULT_MANAGERS;
@@ -198,7 +263,8 @@ export default function App() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          const deduped = deduplicateBosses(parsed);
+          if (deduped.length > 0) return deduped;
         }
       } catch {
         return INITIAL_BOSSES;
@@ -207,8 +273,8 @@ export default function App() {
     return INITIAL_BOSSES;
   });
 
-  // Global Change Password Modal State
-  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  // User Profile Modal State (Access to details & password change)
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
 
   // Selected Simulated Employee ID for the Employee Workspace
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(() => {
@@ -273,6 +339,17 @@ export default function App() {
           } catch {}
         }
       });
+      const rawBosses = localStorage.getItem('office_bosses');
+      if (rawBosses) {
+        try {
+          const parsed = JSON.parse(rawBosses);
+          if (Array.isArray(parsed)) {
+            const deduped = deduplicateBosses(parsed);
+            localStorage.setItem('office_bosses', JSON.stringify(deduped));
+            setBosses(deduped);
+          }
+        } catch {}
+      }
       const currentSelectedEmp = localStorage.getItem('office_selected_emp');
       if (currentSelectedEmp && DEMO_EMPLOYEE_IDS.has(currentSelectedEmp)) {
         localStorage.removeItem('office_selected_emp');
@@ -330,29 +407,21 @@ export default function App() {
           const nonDemo = firestoreManagers.filter(
             (m) => !DEMO_MANAGER_IDS.has(m.id) && !DEMO_MANAGER_EMAILS.has(m.email?.toLowerCase())
           );
-          setManagers(nonDemo);
+          setManagers((prev) => deduplicateManagers([...nonDemo, ...prev]));
         }
       }
     );
 
     const unsubscribeBosses = onBossesChange((firestoreBosses) => {
       if (firestoreBosses && firestoreBosses.length > 0) {
-        setBosses(firestoreBosses);
+        setBosses((prev) => deduplicateBosses([...firestoreBosses, ...prev]));
       }
     });
 
     // Also fetch initial bosses from backend Ktor / Express
     fetchBossesFromApi().then((apiBosses) => {
       if (apiBosses && apiBosses.length > 0) {
-        setBosses((prev) => {
-          const combined = [...prev];
-          apiBosses.forEach((ab) => {
-            if (!combined.some((b) => b.email.toLowerCase() === ab.email.toLowerCase())) {
-              combined.push(ab);
-            }
-          });
-          return combined;
-        });
+        setBosses((prev) => deduplicateBosses([...prev, ...apiBosses]));
       }
     }).catch(() => {});
 
@@ -924,7 +993,7 @@ export default function App() {
       assignedBy: authUser?.email || 'Executive Director',
     };
 
-    setManagers((prev) => [...prev, newManager]);
+    setManagers((prev) => deduplicateManagers([...prev, newManager]));
     syncManagerToDb(newManager).catch(console.error);
   };
 
@@ -964,7 +1033,7 @@ export default function App() {
     // 2. Cloud Firestore Database
     await syncBossToDb(newBoss);
     // 3. React State
-    setBosses((prev) => [...prev, newBoss]);
+    setBosses((prev) => deduplicateBosses([...prev, newBoss]));
   };
 
   const handleRemoveBoss = async (bossId: string) => {
@@ -991,12 +1060,117 @@ export default function App() {
   };
 
   // 14c. Password Change for ALL USERS (Boss, Manager, Employee)
+
+
+
+
   const handleChangePassword = async (
+  newPassword: string,
+  oldPassword?: string
+): Promise<{ success: boolean; message: string }> => {
+  if (!authUser) {
+    return { success: false, message: 'You must be signed in to change password.' };
+  }
+  if (!oldPassword || oldPassword.trim().length === 0) {
+    return { success: false, message: 'You must enter your old password to change your password.' };
+  }
+
+  // 1. Call Backend API
+  const apiRes = await changePasswordViaApi({
+    email: authUser.email,
+    newPassword,
+    oldPassword,
+    role: authUser.role,
+  });
+  if (!apiRes.success) {
+    return apiRes;
+  }
+
+  const targetEmail = authUser.email.toLowerCase().trim();
+
+  // 2. Update Bosses state + LocalStorage + Firestore
+  setBosses((prev) => {
+    let found = false;
+    const updated = prev.map((b) => {
+      if (b.email.toLowerCase().trim() === targetEmail) {
+        found = true;
+        const u = { ...b, password: newPassword };
+        syncBossToDb(u).catch(console.error);
+        return u;
+      }
+      return b;
+    });
+    if (!found && authUser.role === 'boss') {
+      const primaryBoss: AssignedBoss = {
+        id: authUser.id || 'exec-primary',
+        email: targetEmail,
+        name: authUser.name || 'Executive Director',
+        password: newPassword,
+        assignedAt: new Date().toISOString(),
+        assignedBy: 'System Bootstrap',
+        isPrimary: true,
+      };
+      syncBossToDb(primaryBoss).catch(console.error);
+      updated.push(primaryBoss);
+    }
+    localStorage.setItem('office_bosses', JSON.stringify(updated));
+    return updated;
+  });
+
+  // 3. Update Managers state + LocalStorage + Firestore
+  setManagers((prev) => {
+    const updated = prev.map((m) => {
+      if (m.email.toLowerCase().trim() === targetEmail) {
+        const u = { ...m, password: newPassword };
+        syncManagerToDb(u).catch(console.error);
+        return u;
+      }
+      return m;
+    });
+    localStorage.setItem('office_managers', JSON.stringify(updated));
+    return updated;
+  });
+
+  // 4. Update Employees state + LocalStorage + Firestore
+  setEmployees((prev) => {
+    const updated = prev.map((emp) => {
+      if ((emp.email || '').toLowerCase().trim() === targetEmail || emp.id === authUser.employeeId) {
+        const u = { ...emp, password: newPassword };
+        syncEmployeeToDb(u).catch(console.error);
+        return u;
+      }
+      return emp;
+    });
+    localStorage.setItem('office_employees', JSON.stringify(updated));
+    return updated;
+  });
+
+  if (authUser.role === 'boss') {
+    localStorage.setItem('office_executive_password', newPassword);
+  }
+
+  return {
+    success: true,
+    message: 'Your account password has been updated successfully across all system roles!',
+  };
+};
+
+
+
+
+
+
+
+  /*const handleChangePassword = async (
     newPassword: string,
     oldPassword?: string
   ): Promise<{ success: boolean; message: string }> => {
     if (!authUser) {
       return { success: false, message: 'You must be signed in to change password.' };
+    }
+
+    if (!oldPassword || oldPassword.trim().length === 0) {
+      return { success: false, message: 'You must enter your old password to change your password.' };
     }
 
     // 1. Call Backend API (Ktor / Express endpoint: /api/auth/change-password)
@@ -1015,14 +1189,30 @@ export default function App() {
     if (authUser.role === 'boss') {
       localStorage.setItem('office_executive_password', newPassword);
       setBosses((prev) => {
+        let found = false;
         const updated = prev.map((b) => {
           if (b.email.toLowerCase() === authUser.email.toLowerCase()) {
+            found = true;
             const u = { ...b, password: newPassword };
             syncBossToDb(u).catch(console.error);
             return u;
           }
           return b;
         });
+        if (!found) {
+          const primaryBoss: AssignedBoss = {
+            id: authUser.id || 'exec-primary',
+            email: authUser.email.toLowerCase(),
+            name: authUser.name || 'Executive Director',
+            password: newPassword,
+            assignedAt: new Date().toISOString(),
+            assignedBy: 'System Bootstrap',
+            isPrimary: true,
+          };
+          syncBossToDb(primaryBoss).catch(console.error);
+          updated.push(primaryBoss);
+        }
+        localStorage.setItem('office_bosses', JSON.stringify(updated));
         return updated;
       });
     } else if (authUser.role === 'manager') {
@@ -1035,6 +1225,7 @@ export default function App() {
           }
           return m;
         });
+        localStorage.setItem('office_managers', JSON.stringify(updated));
         return updated;
       });
     }
@@ -1049,6 +1240,7 @@ export default function App() {
         }
         return emp;
       });
+      localStorage.setItem('office_employees', JSON.stringify(updated));
       return updated;
     });
 
@@ -1056,7 +1248,7 @@ export default function App() {
       success: true,
       message: 'Your account password has been updated successfully!',
     };
-  };
+  };*/
 
   // 15. Reset to Defaults (Clean Slate)
   const handleResetToDefaults = () => {
@@ -1185,16 +1377,39 @@ export default function App() {
     )}
   </div>
 )}
-            {/* Change Password button for all users */}
+            {/* User Profile Button for all users (View profile details & change password) */}
             <button
               type="button"
-              id="change-password-header-button"
-              onClick={() => setIsChangePasswordOpen(true)}
-              className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              title="Change your account password"
+              id="user-profile-button"
+              onClick={() => setIsProfileOpen(true)}
+              className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-2xs group"
+              title="View your profile, designation, email, salary rate, and change password"
             >
-              <KeyRound className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">Change Password</span>
+              <div
+                className={`w-6 h-6 rounded-lg flex items-center justify-center text-white text-[10px] font-black shrink-0 ${
+                  authUser.role === 'boss'
+                    ? 'bg-amber-600'
+                    : authUser.role === 'manager'
+                    ? 'bg-indigo-600'
+                    : 'bg-emerald-600'
+                }`}
+              >
+                {authUser.role === 'boss' ? (
+                  <Crown className="w-3.5 h-3.5" />
+                ) : authUser.role === 'manager' ? (
+                  <Shield className="w-3.5 h-3.5" />
+                ) : (
+                  <User className="w-3.5 h-3.5" />
+                )}
+              </div>
+              <div className="flex flex-col text-left">
+                <span className="text-xs font-bold text-slate-800 group-hover:text-slate-950 truncate max-w-[110px] sm:max-w-[130px]">
+                  {authUser.name || 'Profile'}
+                </span>
+                <span className="text-[10px] text-slate-400 font-semibold leading-none">
+                  My Profile
+                </span>
+              </div>
             </button>
 
             <button
@@ -1318,7 +1533,6 @@ export default function App() {
                 onRemoveManager={handleRemoveManager}
                 onAddBoss={handleAddBoss}
                 onRemoveBoss={handleRemoveBoss}
-                onOpenChangePassword={() => setIsChangePasswordOpen(true)}
                 onSendMessage={handleSendMessage}
                 onMarkMessagesRead={handleMarkMessagesRead}
                 onAddEmployee={handleAddEmployee}
@@ -1340,11 +1554,14 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* Global Change Password Modal (For all users: Boss, Manager, Employee) */}
-      <ChangePasswordModal
-        isOpen={isChangePasswordOpen}
-        onClose={() => setIsChangePasswordOpen(false)}
+      {/* User Profile Modal (Displays Name, Designation, Gmail, Salary Rate & Change Password) */}
+      <UserProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => setIsProfileOpen(false)}
         currentUser={authUser}
+        employees={employees}
+        managers={managers}
+        bosses={bosses}
         onChangePassword={handleChangePassword}
       />
 
