@@ -700,6 +700,10 @@ export default function EmployeeView({
                   </p>
                 </div>
 
+                
+
+
+
                 {/* 4: Guaranteed Fixed Base */}
                 <div className="p-3.5 bg-indigo-50/60 rounded-xl border border-indigo-200/80 space-y-1">
                   <div className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">Fixed Monthly Salary</div>
@@ -1010,8 +1014,8 @@ export default function EmployeeView({
                         <span className="text-xs font-semibold text-slate-500 block">Night Shift Bonus</span>
                         <span className="text-[10px] text-slate-400 font-medium">
                           {employee.employeeType === 'full-time'
-                            ? 'Flat bonus if shift or overtime touches 12:00 AM – 7:00 AM'
-                            : 'Flat premium per night shift (12:00 AM – 7:00 AM)'}
+                            ? 'Flat bonus when shift clocks out between 12:00 AM – 7:00 AM'
+                            : 'Flat premium per night shift (clock-out 12:00 AM – 7:00 AM)'}
                         </span>
                       </div>
                       <div className="text-right">
@@ -1429,13 +1433,13 @@ export default function EmployeeView({
                           </div>
                         ) : (
                           <div className="flex justify-between text-slate-400 text-[11px]">
-                            <span>Overtime (after {employee.dutyEndTime || '18:00'}):</span>
+                            <span>Overtime (early arrival / late departure):</span>
                             <span>None</span>
                           </div>
                         )}
                         {ftMetrics.nightBonusApplied && (
                           <div className="flex justify-between text-purple-700 font-semibold">
-                            <span>Night Window Bonus (12AM - 7AM):</span>
+                            <span>Night Shift Bonus (clock-out 12AM - 7AM):</span>
                             <span className="font-bold">+${employee.nightBonus}</span>
                           </div>
                         )}
@@ -1621,13 +1625,13 @@ export default function EmployeeView({
                           </div>
                         ) : (
                           <div className="flex justify-between text-slate-400 text-[11px]">
-                            <span>Overtime (after {employee.dutyEndTime || '18:00'}):</span>
+                            <span>Overtime (early arrival / late departure):</span>
                             <span>None</span>
                           </div>
                         )}
                         {ftMetrics.nightBonusApplied && (
                           <div className="flex justify-between text-purple-700 font-semibold">
-                            <span>Night Window Bonus (12AM - 7AM):</span>
+                            <span>Night Shift Bonus (clock-out 12AM - 7AM):</span>
                             <span className="font-bold">+${employee.nightBonus}</span>
                           </div>
                         )}

@@ -22,7 +22,8 @@ object SalaryEngine {
     }
 
     /**
-     * Detects if shift is Night Shift (clock-in or clock-out between 00:00 and 07:00 inclusive) or Day Shift.
+     * Detects if shift is Night Shift (clock-out between 00:00 and 07:00 inclusive) or Day Shift.
+     * Clock-in between 00:00 and 07:00 does not make it a night shift.
      */
     fun detectShiftType(clockIn: String, clockOut: String? = null): ShiftType {
         fun isNightWindow(timeStr: String): Boolean {
@@ -33,7 +34,8 @@ object SalaryEngine {
             val minutes = h * 60 + m
             return minutes in 0..420 // 00:00 to 07:00 (420 minutes)
         }
-        return if (isNightWindow(clockIn) || (clockOut != null && isNightWindow(clockOut))) {
+        // Only count as Night shift if employee clocks out between 12:00 AM (00:00) and 7:00 AM (07:00)
+        return if (clockOut != null && isNightWindow(clockOut)) {
             ShiftType.Night
         } else {
             ShiftType.Day
@@ -110,13 +112,19 @@ object SalaryEngine {
             if (tOut < dEnd) {
                 earlyLeaveHours = max(0.0, dEnd - max(dStart, tOut))
             }
-            // Overtime beyond duty end
-            if (tOut > dEnd) {
-                val mealBreak = if (shiftDuration >= 12.0) 1.0 else 0.0
-                overtimeHours = max(0.0, (tOut - max(dEnd, tIn)) - mealBreak)
-            }
+
+            // Early arrival overtime (arriving before scheduled duty start)
+            val earlyOvertime = if (tIn < dStart) max(0.0, min(dStart, tOut) - tIn) else 0.0
+
+            // Late departure overtime (working after scheduled duty end)
+            val lateOvertime = if (tOut > dEnd) max(0.0, tOut - max(dEnd, tIn)) else 0.0
+
+            val mealBreak = if (shiftDuration >= 12.0) 1.0 else 0.0
+            val totalRawOvertime = earlyOvertime + lateOvertime
+            overtimeHours = max(0.0, totalRawOvertime - mealBreak)
         }
 
+        // Night bonus applies ONLY if employee clocks out between 12:00 AM and 7:00 AM
         val isNight = detectShiftType(clockIn, clockOut) == ShiftType.Night ||
                 (tOut > 24.0 && (tOut - 24.0) in 0.0..7.0)
 

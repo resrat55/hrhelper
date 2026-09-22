@@ -83,17 +83,18 @@ export function ensureEmployeeNotifications(emp: Employee): EmployeeNotification
 }
 
 // Detect Shift Type based on rule:
-// "if clock-in or clock-out falls between 12:00 AM (00:00) and 7:00 AM (07:00) inclusive, it's a Night Shift; otherwise Day Shift"
+// Night Shift is ONLY when clock-out falls between 12:00 AM (00:00) and 7:00 AM (07:00) inclusive.
+// Clocking in between 12:00 AM and 7:00 AM does NOT count as a night shift.
 export function detectShiftType(clockIn: string, clockOut?: string): ShiftType {
-  const isNightTime = (timeStr: string) => {
+  const isNightWindow = (timeStr?: string) => {
     if (!timeStr || !timeStr.includes(':')) return false;
     const [h, m] = timeStr.split(':').map(Number);
+    if (isNaN(h) || isNaN(m)) return false;
     const minutes = h * 60 + m;
-    const midnight = 0;
-    const sevenAM = 7 * 60; // 420 minutes
-    return minutes >= midnight && minutes <= sevenAM;
+    return minutes >= 0 && minutes <= 420; // 00:00 to 07:00 (420 minutes)
   };
-  if (isNightTime(clockIn) || (clockOut && isNightTime(clockOut))) {
+  // ONLY check clockOut! ClockIn between 12am and 7am does NOT count as night shift.
+  if (clockOut && isNightWindow(clockOut)) {
     return 'Night';
   }
   return 'Day';
@@ -207,20 +208,25 @@ export function calculateFullTimeShiftMetrics(
       lateHours = Math.max(0, Math.min(dEnd, tIn) - dStart);
     }
     // 2. Early Leave: left before fixed duty end time (e.g. 05:00 PM instead of 06:00 PM -> 1 hr)
-    // If shift extended beyond scheduled duty end time (such as working until 03:00 AM), early leave is 0!
     if (tOut < dEnd) {
       earlyLeaveHours = Math.max(0, dEnd - Math.max(dStart, tOut));
     }
-    // 3. Overtime: clocked out after fixed duty end time (e.g. 09:00 to 03:00 -> 8 hrs net OT after 1h meal break on marathon shift)
-    if (tOut > dEnd) {
-      // For marathon shifts (>= 12 hours duration such as 9am to 3am = 18 hours), 1 hour standard rest/meal break is excluded
-      const mealBreak = shiftDuration >= 12 ? 1 : 0;
-      overtimeHours = Math.max(0, (tOut - Math.max(dEnd, tIn)) - mealBreak);
-    }
+    // 3. Early Arrival Overtime: arrived before scheduled duty start time (e.g. 07:00 instead of 09:00 -> 2 hrs OT)
+    const earlyArrivalOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
+
+    // 4. Late Departure Overtime: worked past scheduled duty end time (e.g. worked until 20:00 instead of 18:00 -> 2 hrs OT)
+    const lateDepartureOvertime = tOut > dEnd ? Math.max(0, tOut - Math.max(dEnd, tIn)) : 0;
+
+    // Combined raw overtime
+    const rawOvertime = earlyArrivalOvertime + lateDepartureOvertime;
+
+    // For marathon shifts (>= 12 hours duration), 1 hour standard rest/meal break is excluded
+    const mealBreak = shiftDuration >= 12 ? 1 : 0;
+    overtimeHours = Math.max(0, rawOvertime - mealBreak);
   }
 
   // Night bonus:
-  // Paid if shift clocked in/out during 12:00 AM - 7:00 AM, or overtime extended into night hours
+  // Paid ONLY if employee clocks out between 12:00 AM (00:00) and 7:00 AM (07:00)
   const isNight = detectShiftType(clockIn, clockOutVal) === 'Night' ||
     (tOut > 24 && (tOut - 24) >= 0 && (tOut - 24) <= 7);
 
@@ -244,21 +250,26 @@ export function calculateFullTimeShiftMetrics(
   };
 }
 
-// Calculate overtime hours (work beyond fixed duty end time e.g. 18:00 / 6:00 PM)
+// Calculate overtime hours (early arrival before duty start + late departure beyond duty end)
 export function calculateOvertimeHours(
   clockIn: string,
   clockOut: string,
-  dutyEndTime: string = '18:00'
+  dutyEndTime: string = '18:00',
+  dutyStartTime: string = '09:00'
 ): number {
   if (!clockIn || !clockOut || !clockIn.includes(':') || !clockOut.includes(':')) return 0;
   const tIn = parseTimeToDecimal(clockIn);
   let tOut = parseTimeToDecimal(clockOut);
   if (tOut < tIn) tOut += 24;
-  const dEnd = parseTimeToDecimal(dutyEndTime);
-  if (tOut > dEnd) {
-    return Math.round((tOut - Math.max(dEnd, tIn)) * 100) / 100;
-  }
-  return 0;
+  const dStart = parseTimeToDecimal(dutyStartTime);
+  let dEnd = parseTimeToDecimal(dutyEndTime);
+  if (dEnd < dStart) dEnd += 24;
+
+  const earlyArrivalOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
+  const lateDepartureOvertime = tOut > dEnd ? Math.max(0, tOut - Math.max(dEnd, tIn)) : 0;
+  const shiftDuration = Math.max(0, tOut - tIn);
+  const mealBreak = shiftDuration >= 12 ? 1 : 0;
+  return Math.round(Math.max(0, earlyArrivalOvertime + lateDepartureOvertime - mealBreak) * 100) / 100;
 }
 
 // Known Demo / Mock IDs for automatic cleanup of legacy local storage
@@ -335,7 +346,8 @@ export function calculateEmployeeSalary(
 
   empAttendances.forEach((att) => {
     totalHours += att.hoursWorked;
-    if (att.shiftType === 'Night') {
+    const isNight = detectShiftType(att.clockIn, att.clockOut) === 'Night';
+    if (isNight) {
       nightShiftsCount++;
       nightHours += att.hoursWorked;
     } else {
@@ -351,10 +363,6 @@ export function calculateEmployeeSalary(
       totalEarlyLeaveHours += metrics.earlyLeaveHours;
       if (metrics.unworkedHours > 0) {
         unworkedShiftsCount++;
-      }
-      // If overtime extended into night hours and shift wasn't already marked Night
-      if (metrics.isNightBonus && att.shiftType !== 'Night') {
-        nightShiftsCount++;
       }
     }
   });

@@ -1394,6 +1394,12 @@ export default function AdminView({
                                 {focusedSalary.totalUnworkedHours} hrs ({focusedSalary.totalLateHours}h late, {focusedSalary.totalEarlyLeaveHours}h early) • $0 Ded
                               </span>
                             </div>
+
+
+                          
+
+
+
                           </>
                         ) : (
                           <>
