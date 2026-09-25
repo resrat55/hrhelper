@@ -26,6 +26,7 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   employeeId?: string;
+  emailVerified?: boolean;
 }
 
 export type MessageCategory = 'directive' | 'inquiry' | 'payroll' | 'urgent' | 'general' | 'leave';

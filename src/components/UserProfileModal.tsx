@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   User,
@@ -8,15 +8,20 @@ import {
   DollarSign,
   Briefcase,
   KeyRound,
-  Eye,
-  EyeOff,
   CheckCircle2,
   AlertCircle,
   Clock,
   Calendar,
   Lock,
+  MailCheck,
+  RefreshCw,
 } from 'lucide-react';
 import { AuthUser, Employee, AssignedManager, AssignedBoss } from '../types';
+import {
+  sendFirebaseEmailVerification,
+  reloadFirebaseUser,
+  requestPasswordResetLink,
+} from '../firebase';
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -25,7 +30,10 @@ interface UserProfileModalProps {
   employees: Employee[];
   managers: AssignedManager[];
   bosses: AssignedBoss[];
-  onChangePassword: (
+  onResetPassword?: (
+    email: string
+  ) => Promise<{ success: boolean; message: string }>;
+  onChangePassword?: (
     newPassword: string,
     oldPassword?: string
   ) => Promise<{ success: boolean; message: string }>;
@@ -38,19 +46,23 @@ export default function UserProfileModal({
   employees,
   managers,
   bosses,
+  onResetPassword,
   onChangePassword,
 }: UserProfileModalProps) {
-  // Password change state
-  const [isChangingPassword, setIsChangingPassword] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrentPass, setShowCurrentPass] = useState(false);
-  const [showNewPass, setShowNewPass] = useState(false);
-  const [showConfirmPass, setShowConfirmPass] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  // Reset password states
+  const [isSendingReset, setIsSendingReset] = useState(false);
+  const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
+  const [resetErrorMsg, setResetErrorMsg] = useState<string | null>(null);
+  const [resetCooldown, setResetCooldown] = useState(0);
+
+  // Countdown timer for resending reset password email
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResetCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resetCooldown]);
 
   if (!isOpen || !currentUser) return null;
 
@@ -164,75 +176,33 @@ export default function UserProfileModal({
     }
   }
 
-  // Handle password submission
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
+  // Handle reset password dispatch via email link for ANY user
+  const handleSendResetPassword = async () => {
+    if (isSendingReset || resetCooldown > 0 || !currentUser) return;
+    setIsSendingReset(true);
+    setResetErrorMsg(null);
+    setResetSuccessMsg(null);
 
-    // Strictly require Old Password
-    if (!currentPassword || currentPassword.trim().length === 0) {
-      setErrorMsg('You must enter your old password to change your password.');
-      return;
-    }
-
-    if (!newPassword || newPassword.trim().length < 4) {
-      setErrorMsg('New password must be at least 4 characters.');
-      return;
-    }
-
-    if (newPassword === currentPassword) {
-      setErrorMsg('New password must be different from your old password.');
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setErrorMsg('New password and confirmation do not match.');
-      return;
-    }
-
-    // Verify current password against known active password
-    let activePassword = 'password123';
-    if (currentUser.role === 'boss') {
-      activePassword =
-        matchedBoss?.password ||
-        localStorage.getItem('office_executive_password') ||
-        'password123';
-    } else if (currentUser.role === 'manager') {
-      activePassword =
-        matchedManager?.password ||
-        matchedEmployee?.password ||
-        'password123';
-    } else {
-      activePassword = matchedEmployee?.password || 'password123';
-    }
-
-    if (currentPassword !== activePassword) {
-      setErrorMsg('The old password you entered is incorrect. Please verify your current password.');
-      return;
-    }
-
-    setIsSubmitting(true);
     try {
-      const res = await onChangePassword(newPassword.trim(), currentPassword);
-      if (res.success) {
-        setSuccessMsg(
-          'Password changed successfully! Your old password (and default password123) has been permanently invalidated. You can now only log in with your new password.'
-        );
-        setCurrentPassword('');
-        setNewPassword('');
-        setConfirmPassword('');
-        setTimeout(() => {
-          setIsChangingPassword(false);
-          setSuccessMsg(null);
-        }, 3500);
+      let res: { success: boolean; message: string };
+      if (onResetPassword) {
+        res = await onResetPassword(currentUser.email);
       } else {
-        setErrorMsg(res.message || 'Failed to update password. Please try again.');
+        res = await requestPasswordResetLink(currentUser.email, currentUser.name);
+      }
+
+      if (res.success) {
+        setResetSuccessMsg(
+          res.message || `Password reset link sent to ${currentUser.email}! Please check your email inbox.`
+        );
+        setResetCooldown(60);
+      } else {
+        setResetErrorMsg(res.message || 'Failed to dispatch password reset link.');
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Error occurred while updating password.');
+      setResetErrorMsg(err?.message || 'Error occurred while sending password reset email.');
     } finally {
-      setIsSubmitting(false);
+      setIsSendingReset(false);
     }
   };
 
@@ -299,10 +269,21 @@ export default function UserProfileModal({
                     : 'Staff'}
                 </span>
               </div>
-              <p className="text-xs text-slate-300 font-medium mt-0.5 truncate flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                {currentUser.email}
-              </p>
+              <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                <p className="text-xs text-slate-300 font-medium truncate flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  {currentUser.email}
+                </p>
+                {currentUser.emailVerified !== false ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Firebase Email Verified
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                    <AlertCircle className="w-3 h-3 text-amber-400" /> Unverified
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -356,268 +337,176 @@ export default function UserProfileModal({
             </div>
           </div>
 
-          {/* Salary Rate & Compensation Details */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-slate-50 border border-emerald-200/80 shadow-2xs">
-            <div className="flex items-center justify-between gap-2 border-b border-emerald-200/60 pb-3 mb-3.5">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-                  <DollarSign className="w-4 h-4" />
+          {/* Salary Rate & Compensation Details (Hidden for boss and managers) */}
+          {currentUser.role !== 'boss' && currentUser.role !== 'manager' && (
+            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-slate-50 border border-emerald-200/80 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 border-b border-emerald-200/60 pb-3 mb-3.5">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                    <DollarSign className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900 tracking-tight">
+                      Salary Rate & Compensation
+                    </h3>
+                    <p className="text-[11px] text-emerald-800 font-medium">
+                      {salaryDisplay.model}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-900 tracking-tight">
-                    Salary Rate & Compensation
-                  </h3>
-                  <p className="text-[11px] text-emerald-800 font-medium">
-                    {salaryDisplay.model}
-                  </p>
+                <div className="text-right">
+                  <span className="text-base sm:text-lg font-black text-emerald-700 tracking-tight">
+                    {salaryDisplay.primaryRate}
+                  </span>
                 </div>
               </div>
-              <div className="text-right">
-                <span className="text-base sm:text-lg font-black text-emerald-700 tracking-tight">
-                  {salaryDisplay.primaryRate}
-                </span>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              {salaryDisplay.monthlyBase && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                {salaryDisplay.monthlyBase && (
+                  <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                      Monthly Base
+                    </span>
+                    <span className="font-extrabold text-slate-800 text-xs mt-0.5 block">
+                      {salaryDisplay.monthlyBase}
+                    </span>
+                  </div>
+                )}
+
+                {salaryDisplay.dailyRate && (
+                  <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                      Daily Base Rate
+                    </span>
+                    <span className="font-extrabold text-slate-800 text-xs mt-0.5 block">
+                      {salaryDisplay.dailyRate}
+                    </span>
+                  </div>
+                )}
+
                 <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                    Monthly Base
+                    Overtime Rate
                   </span>
                   <span className="font-extrabold text-slate-800 text-xs mt-0.5 block">
-                    {salaryDisplay.monthlyBase}
+                    {salaryDisplay.overtimeRate}
                   </span>
                 </div>
-              )}
 
-              {salaryDisplay.dailyRate && (
                 <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                    Daily Base Rate
+                    Night Shift Bonus
                   </span>
-                  <span className="font-extrabold text-slate-800 text-xs mt-0.5 block">
-                    {salaryDisplay.dailyRate}
+                  <span className="font-extrabold text-emerald-700 text-xs mt-0.5 block">
+                    {salaryDisplay.nightBonus}
                   </span>
                 </div>
-              )}
 
-              <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
-                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                  Overtime Rate
-                </span>
-                <span className="font-extrabold text-slate-800 text-xs mt-0.5 block">
-                  {salaryDisplay.overtimeRate}
-                </span>
-              </div>
+                <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                    Duty Schedule
+                  </span>
+                  <span className="font-extrabold text-slate-800 text-xs mt-0.5 block truncate">
+                    {salaryDisplay.dutyHours}
+                  </span>
+                </div>
 
-              <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
-                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                  Night Shift Bonus
-                </span>
-                <span className="font-extrabold text-emerald-700 text-xs mt-0.5 block">
-                  {salaryDisplay.nightBonus}
-                </span>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
-                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                  Duty Schedule
-                </span>
-                <span className="font-extrabold text-slate-800 text-xs mt-0.5 block truncate">
-                  {salaryDisplay.dutyHours}
-                </span>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
-                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                  Weekly Days Off
-                </span>
-                <span className="font-extrabold text-slate-800 text-xs mt-0.5 block truncate">
-                  {salaryDisplay.daysOff}
-                </span>
+                <div className="p-2.5 rounded-lg bg-white/80 border border-emerald-100">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                    Weekly Days Off
+                  </span>
+                  <span className="font-extrabold text-slate-800 text-xs mt-0.5 block truncate">
+                    {salaryDisplay.daysOff}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Account Security & Password Change (ONLY inside Profile modal) */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-slate-800 text-white flex items-center justify-center">
-                  <KeyRound className="w-4 h-4 text-amber-400" />
+          {/* Account Security & Password Reset Section (Universal for all users) */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200" id="profile-reset-password-section">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <KeyRound className="w-5 h-5 text-amber-400" />
                 </div>
                 <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                    Account Security & Password
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <span>Reset Password</span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                      Email Link
+                    </span>
                   </h4>
-                  <p className="text-[11px] text-slate-500">
-                    Change your sign-in password anytime
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Send a password reset link to your registered email for any user role
                   </p>
                 </div>
               </div>
 
-              {!isChangingPassword && (
-                <button
-                  type="button"
-                  id="profile-toggle-change-password-btn"
-                  onClick={() => {
-                    setIsChangingPassword(true);
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                  }}
-                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Change Password</span>
-                </button>
-              )}
+              <button
+                type="button"
+                id="profile-send-reset-password-btn"
+                disabled={isSendingReset || resetCooldown > 0}
+                onClick={handleSendResetPassword}
+                className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center justify-center gap-2 cursor-pointer shrink-0"
+              >
+                {isSendingReset ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                    <span>Sending Reset Link...</span>
+                  </>
+                ) : resetCooldown > 0 ? (
+                  <>
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Resend in {resetCooldown}s</span>
+                  </>
+                ) : (
+                  <>
+                    <Mail className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Send Password Reset Link</span>
+                  </>
+                )}
+              </button>
             </div>
 
-            {/* Change Password Form */}
-            {isChangingPassword && (
-              <form
-                onSubmit={handlePasswordSubmit}
-                className="mt-4 pt-4 border-t border-slate-200 space-y-3.5"
-                id="profile-change-password-form"
-              >
-                {/* Security Disclaimer */}
-                <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/90 text-amber-900 text-[11px] flex items-start gap-2">
-                  <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">
-                    <strong>Strict Security Enforcement:</strong> When you change your password, your old password and the default password (<code>password123</code>) are permanently removed. You will only be able to sign in using your new password.
-                  </p>
+            {/* Email link details & explanation */}
+            <div className="mt-3.5 pt-3.5 border-t border-slate-200">
+              <div className="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-slate-700">
+                  <MailCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Password set link will be sent to: <strong className="text-slate-900 font-mono">{currentUser.email}</strong>
+                  </span>
                 </div>
+                <span className="text-[11px] text-slate-400 font-medium">
+                  {currentUser.role === 'boss'
+                    ? 'Executive Director'
+                    : currentUser.role === 'manager'
+                    ? 'Operations Manager'
+                    : 'Staff Employee'}
+                </span>
+              </div>
 
-                {errorMsg && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
-
-                {successMsg && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <span>{successMsg}</span>
-                  </div>
-                )}
-
-                {/* Old Password Field (Mandatory) */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Old Password <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showCurrentPass ? 'text' : 'password'}
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="Enter your old password"
-                      className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 pr-10 focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowCurrentPass(!showCurrentPass)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      title={showCurrentPass ? 'Hide password' : 'Show password'}
-                    >
-                      {showCurrentPass ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
+              {/* Success Notification */}
+              {resetSuccessMsg && (
+                <div className="mt-3 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-start gap-2.5 animate-in fade-in duration-200">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold">{resetSuccessMsg}</p>
+                    <p className="text-[11px] text-emerald-700 leading-relaxed">
+                      Please check your email inbox (and spam folder). Click the link from Google Firebase to securely set your new password.
+                    </p>
                   </div>
                 </div>
+              )}
 
-                {/* New Password Field */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    New Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showNewPass ? 'text' : 'password'}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="At least 4 characters"
-                      className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 pr-10 focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
-                      required
-                      minLength={4}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowNewPass(!showNewPass)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      {showNewPass ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
+              {resetErrorMsg && (
+                <div className="mt-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-start gap-2 animate-in fade-in duration-200">
+                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <span>{resetErrorMsg}</span>
                 </div>
-
-                {/* Confirm Password Field */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Confirm New Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showConfirmPass ? 'text' : 'password'}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter new password"
-                      className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 pr-10 focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
-                      required
-                      minLength={4}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPass(!showConfirmPass)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      {showConfirmPass ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Action Buttons */}
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsChangingPassword(false);
-                      setErrorMsg(null);
-                      setSuccessMsg(null);
-                      setCurrentPassword('');
-                      setNewPassword('');
-                      setConfirmPassword('');
-                    }}
-                    className="px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/60 rounded-xl transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    id="save-new-password-btn"
-                    disabled={isSubmitting}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{isSubmitting ? 'Updating...' : 'Save New Password'}</span>
-                  </button>
-                </div>
-              </form>
-            )}
+              )}
+            </div>
           </div>
         </div>
 

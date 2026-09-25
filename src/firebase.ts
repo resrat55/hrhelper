@@ -5,6 +5,12 @@ import {
   signInWithPopup,
   signOut as firebaseSignOut,
   onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  reload,
   type User,
 } from 'firebase/auth';
 import {
@@ -29,6 +35,7 @@ const app = initializeApp(firebaseConfig);
 // CRITICAL: Initialize Firestore with custom Database ID from config
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export { onAuthStateChanged };
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
   prompt: 'select_account',
@@ -368,6 +375,112 @@ export async function signInWithGooglePopup(): Promise<User | null> {
 
     console.warn('Google Sign-In notice:', errorMessage || error);
     return null;
+  }
+}
+
+// Email & Password Authentication with Email Verification
+export async function signUpWithFirebaseEmail(
+  email: string,
+  pass: string,
+  displayName?: string
+): Promise<{ user: User; emailSent: boolean }> {
+  const cred = await createUserWithEmailAndPassword(auth, email, pass);
+  if (displayName && cred.user) {
+    try {
+      await updateProfile(cred.user, { displayName });
+    } catch (e) {
+      console.warn('Could not set displayName on Firebase user:', e);
+    }
+  }
+
+  let emailSent = false;
+  try {
+    await sendEmailVerification(cred.user);
+    emailSent = true;
+  } catch (err) {
+    console.warn('sendEmailVerification caught:', err);
+  }
+
+  return { user: cred.user, emailSent };
+}
+
+export async function signInWithFirebaseEmail(
+  email: string,
+  pass: string
+): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email, pass);
+  return cred.user;
+}
+
+export async function sendFirebaseEmailVerification(user?: User): Promise<boolean> {
+  const targetUser = user || auth.currentUser;
+  if (!targetUser) {
+    throw new Error('No active user account found to send verification email.');
+  }
+  await sendEmailVerification(targetUser);
+  return true;
+}
+
+export async function reloadFirebaseUser(user?: User): Promise<User | null> {
+  const targetUser = user || auth.currentUser;
+  if (!targetUser) return null;
+  await reload(targetUser);
+  return targetUser;
+}
+
+export async function sendFirebasePasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email);
+}
+
+export async function requestPasswordResetLink(
+  email: string,
+  displayName?: string
+): Promise<{ success: boolean; message: string }> {
+  const cleanEmail = (email || '').trim();
+  if (!cleanEmail) {
+    return { success: false, message: 'Please provide a valid email address.' };
+  }
+
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+    return {
+      success: true,
+      message: `Password reset link sent to ${cleanEmail}! Please check your email inbox to set your new password.`,
+    };
+  } catch (err: any) {
+    const code = err?.code || '';
+    // If account not yet registered in Firebase (e.g. initial demo/local account), register it and send reset link
+    if (code === 'auth/user-not-found' || err?.message?.includes('user-not-found')) {
+      try {
+        const tempKey = 'Sec#' + Math.random().toString(36).slice(-8) + '9X!';
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, tempKey);
+        if (displayName && cred.user) {
+          try {
+            await updateProfile(cred.user, { displayName });
+          } catch {}
+        }
+        await sendPasswordResetEmail(auth, cleanEmail);
+        return {
+          success: true,
+          message: `Password reset link sent to ${cleanEmail}! Please check your email inbox to set your new password.`,
+        };
+      } catch (innerErr: any) {
+        return {
+          success: false,
+          message: innerErr?.message || 'Unable to generate password reset link for this email.',
+        };
+      }
+    }
+    if (code === 'auth/invalid-email') {
+      return { success: false, message: 'The specified email address is invalid.' };
+    }
+    if (code === 'auth/too-many-requests') {
+      return { success: false, message: 'Too many requests. Please wait a moment before trying again.' };
+    }
+    return {
+      success: false,
+      message: err?.message || 'Failed to send password reset email. Please try again.',
+    };
   }
 }
 

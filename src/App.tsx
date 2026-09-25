@@ -8,6 +8,7 @@ import {
   KeyRound,
   Shield,
   User,
+  ShieldCheck,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss } from './types';
 import {
@@ -50,6 +51,9 @@ import {
   clearAllDbData,
   logOutFirebase,
   purgeDemoDocumentsFromDb,
+  auth,
+  onAuthStateChanged,
+  requestPasswordResetLink,
 } from './firebase';
 import {
   fetchHealth,
@@ -59,7 +63,6 @@ import {
   fetchBossesFromApi,
   createBossViaApi,
   deleteBossViaApi,
-  changePasswordViaApi,
 } from './apiClient';
 
 /*export const deduplicateBosses = (list: AssignedBoss[]): AssignedBoss[] => {
@@ -425,9 +428,25 @@ export default function App() {
       }
     }).catch(() => {});
 
+    // Listen to Firebase Auth state for automatic email verification sync
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser) {
+        setAuthUser((prev) => {
+          if (!prev) return null;
+          if (prev.email.toLowerCase() === fbUser.email?.toLowerCase()) {
+            if (prev.emailVerified !== fbUser.emailVerified) {
+              return { ...prev, emailVerified: fbUser.emailVerified };
+            }
+          }
+          return prev;
+        });
+      }
+    });
+
     return () => {
       unsubscribe();
       unsubscribeBosses();
+      unsubAuth();
     };
   }, []);
 
@@ -1059,196 +1078,16 @@ export default function App() {
     setBosses((prev) => prev.filter((b) => b.id !== bossId));
   };
 
-  // 14c. Password Change for ALL USERS (Boss, Manager, Employee)
-
-
-
-
-  const handleChangePassword = async (
-  newPassword: string,
-  oldPassword?: string
-): Promise<{ success: boolean; message: string }> => {
-  if (!authUser) {
-    return { success: false, message: 'You must be signed in to change password.' };
-  }
-  if (!oldPassword || oldPassword.trim().length === 0) {
-    return { success: false, message: 'You must enter your old password to change your password.' };
-  }
-
-  // 1. Call Backend API
-  const apiRes = await changePasswordViaApi({
-    email: authUser.email,
-    newPassword,
-    oldPassword,
-    role: authUser.role,
-  });
-  if (!apiRes.success) {
-    return apiRes;
-  }
-
-  const targetEmail = authUser.email.toLowerCase().trim();
-
-  // 2. Update Bosses state + LocalStorage + Firestore
-  setBosses((prev) => {
-    let found = false;
-    const updated = prev.map((b) => {
-      if (b.email.toLowerCase().trim() === targetEmail) {
-        found = true;
-        const u = { ...b, password: newPassword };
-        syncBossToDb(u).catch(console.error);
-        return u;
-      }
-      return b;
-    });
-    if (!found && authUser.role === 'boss') {
-      const primaryBoss: AssignedBoss = {
-        id: authUser.id || 'exec-primary',
-        email: targetEmail,
-        name: authUser.name || 'Executive Director',
-        password: newPassword,
-        assignedAt: new Date().toISOString(),
-        assignedBy: 'System Bootstrap',
-        isPrimary: true,
-      };
-      syncBossToDb(primaryBoss).catch(console.error);
-      updated.push(primaryBoss);
-    }
-    localStorage.setItem('office_bosses', JSON.stringify(updated));
-    return updated;
-  });
-
-  // 3. Update Managers state + LocalStorage + Firestore
-  setManagers((prev) => {
-    const updated = prev.map((m) => {
-      if (m.email.toLowerCase().trim() === targetEmail) {
-        const u = { ...m, password: newPassword };
-        syncManagerToDb(u).catch(console.error);
-        return u;
-      }
-      return m;
-    });
-    localStorage.setItem('office_managers', JSON.stringify(updated));
-    return updated;
-  });
-
-  // 4. Update Employees state + LocalStorage + Firestore
-  setEmployees((prev) => {
-    const updated = prev.map((emp) => {
-      if ((emp.email || '').toLowerCase().trim() === targetEmail || emp.id === authUser.employeeId) {
-        const u = { ...emp, password: newPassword };
-        syncEmployeeToDb(u).catch(console.error);
-        return u;
-      }
-      return emp;
-    });
-    localStorage.setItem('office_employees', JSON.stringify(updated));
-    return updated;
-  });
-
-  if (authUser.role === 'boss') {
-    localStorage.setItem('office_executive_password', newPassword);
-  }
-
-  return {
-    success: true,
-    message: 'Your account password has been updated successfully across all system roles!',
-  };
-};
-
-
-
-
-
-
-
-  /*const handleChangePassword = async (
-    newPassword: string,
-    oldPassword?: string
+  // 14c. Password Reset Link Dispatcher for ALL USERS (Executive Boss, Manager, Staff Employee)
+  const handleResetPassword = async (
+    email?: string
   ): Promise<{ success: boolean; message: string }> => {
-    if (!authUser) {
-      return { success: false, message: 'You must be signed in to change password.' };
+    const targetEmail = (email || authUser?.email || '').trim();
+    if (!targetEmail) {
+      return { success: false, message: 'No registered email found for this user account.' };
     }
-
-    if (!oldPassword || oldPassword.trim().length === 0) {
-      return { success: false, message: 'You must enter your old password to change your password.' };
-    }
-
-    // 1. Call Backend API (Ktor / Express endpoint: /api/auth/change-password)
-    const apiRes = await changePasswordViaApi({
-      email: authUser.email,
-      newPassword,
-      oldPassword,
-      role: authUser.role,
-    });
-
-    if (!apiRes.success) {
-      return apiRes;
-    }
-
-    // 2. Update local state and persistent storage
-    if (authUser.role === 'boss') {
-      localStorage.setItem('office_executive_password', newPassword);
-      setBosses((prev) => {
-        let found = false;
-        const updated = prev.map((b) => {
-          if (b.email.toLowerCase() === authUser.email.toLowerCase()) {
-            found = true;
-            const u = { ...b, password: newPassword };
-            syncBossToDb(u).catch(console.error);
-            return u;
-          }
-          return b;
-        });
-        if (!found) {
-          const primaryBoss: AssignedBoss = {
-            id: authUser.id || 'exec-primary',
-            email: authUser.email.toLowerCase(),
-            name: authUser.name || 'Executive Director',
-            password: newPassword,
-            assignedAt: new Date().toISOString(),
-            assignedBy: 'System Bootstrap',
-            isPrimary: true,
-          };
-          syncBossToDb(primaryBoss).catch(console.error);
-          updated.push(primaryBoss);
-        }
-        localStorage.setItem('office_bosses', JSON.stringify(updated));
-        return updated;
-      });
-    } else if (authUser.role === 'manager') {
-      setManagers((prev) => {
-        const updated = prev.map((m) => {
-          if (m.email.toLowerCase() === authUser.email.toLowerCase()) {
-            const u = { ...m, password: newPassword };
-            syncManagerToDb(u).catch(console.error);
-            return u;
-          }
-          return m;
-        });
-        localStorage.setItem('office_managers', JSON.stringify(updated));
-        return updated;
-      });
-    }
-
-    // Also update in employees list if this user has an employee record
-    setEmployees((prev) => {
-      const updated = prev.map((emp) => {
-        if (emp.email.toLowerCase() === authUser.email.toLowerCase() || emp.id === authUser.employeeId) {
-          const u = { ...emp, password: newPassword };
-          syncEmployeeToDb(u).catch(console.error);
-          return u;
-        }
-        return emp;
-      });
-      localStorage.setItem('office_employees', JSON.stringify(updated));
-      return updated;
-    });
-
-    return {
-      success: true,
-      message: 'Your account password has been updated successfully!',
-    };
-  };*/
+    return await requestPasswordResetLink(targetEmail, authUser?.name);
+  };
 
   // 15. Reset to Defaults (Clean Slate)
   const handleResetToDefaults = () => {
@@ -1377,6 +1216,18 @@ export default function App() {
     )}
   </div>
 )}
+
+            {/* Firebase Email Verification Indicator */}
+            {authUser.emailVerified !== false && (
+              <div
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold"
+                title="Google Firebase Email Verified"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Verified</span>
+              </div>
+            )}
+
             {/* User Profile Button for all users (View profile details & change password) */}
             <button
               type="button"
@@ -1554,7 +1405,7 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* User Profile Modal (Displays Name, Designation, Gmail, Salary Rate & Change Password) */}
+      {/* User Profile Modal (Displays Name, Designation, Gmail, Salary Rate & Reset Password) */}
       <UserProfileModal
         isOpen={isProfileOpen}
         onClose={() => setIsProfileOpen(false)}
@@ -1562,7 +1413,7 @@ export default function App() {
         employees={employees}
         managers={managers}
         bosses={bosses}
-        onChangePassword={handleChangePassword}
+        onResetPassword={handleResetPassword}
       />
 
       {/* Modern, Simple, Clean Footer */}

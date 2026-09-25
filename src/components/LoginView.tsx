@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Briefcase,
-  User,
+  User as UserIcon,
   Mail,
   Lock,
   Eye,
@@ -12,11 +12,25 @@ import {
   ShieldCheck,
   AlertCircle,
   CheckCircle2,
-  Crown,
+  RefreshCw,
+  Send,
+  HelpCircle,
+  MailCheck,
+  ArrowLeft,
+  KeyRound,
 } from 'lucide-react';
 import { Employee, AuthUser, AssignedManager, AssignedBoss } from '../types';
 import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, INITIAL_BOSSES, DEMO_MANAGER_EMAILS } from '../utils';
-import { signInWithGooglePopup } from '../firebase';
+import {
+  signInWithGooglePopup,
+  signUpWithFirebaseEmail,
+  signInWithFirebaseEmail,
+  sendFirebaseEmailVerification,
+  reloadFirebaseUser,
+  sendFirebasePasswordReset,
+  logOutFirebase,
+} from '../firebase';
+import type { User as FirebaseUser } from 'firebase/auth';
 
 interface LoginViewProps {
   employees: Employee[];
@@ -31,7 +45,7 @@ export default function LoginView({
   managers = DEFAULT_MANAGERS,
   bosses = INITIAL_BOSSES,
   onLogin,
-  onRegister
+  onRegister,
 }: LoginViewProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
 
@@ -40,13 +54,43 @@ export default function LoginView({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
 
   // Register state
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [regSuccess, setRegSuccess] = useState<string | null>(null);
+
+  // Forgot password state
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [isForgotSubmitting, setIsForgotSubmitting] = useState(false);
+  const [forgotNotice, setForgotNotice] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  // Unverified user barrier state
+  const [unverifiedAccount, setUnverifiedAccount] = useState<{
+    email: string;
+    firebaseUser?: FirebaseUser;
+    name?: string;
+  } | null>(null);
+  const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+  const [isResendingEmail, setIsResendingEmail] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [verificationFeedback, setVerificationFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    msg: string;
+  } | null>(null);
+
+  // Countdown timer for resend verification cooldown
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const interval = setInterval(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [resendCooldown]);
 
   // Helper to safely get an employee's email regardless of legacy state
   const getEmployeeEmail = (emp: Employee): string => {
@@ -57,97 +101,214 @@ export default function LoginView({
     return `${safeName}@company.com`;
   };
 
-  const handleSignIn = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-
-    const trimmedEmail = email.trim().toLowerCase();
-
-    // Guard against removed demo accounts
-    if (DEMO_MANAGER_EMAILS.has(trimmedEmail)) {
-      setErrorMsg('Incorrect password for Executive Director account.');
-      return;
-    }
+  // Helper to complete user login and resolve their role
+  const completeLogin = (verified: boolean, fbUid?: string) => {
+    const trimmedEmail = email.trim().toLowerCase() || unverifiedAccount?.email.toLowerCase() || '';
 
     // 1. Check Executive (Boss) Account & Appointed Bosses
-    const storedExecutivePass = localStorage.getItem('office_executive_password');
     const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
-
     if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
-      // Expected password: exact current password. If changed, 'password123' is strictly invalid!
-      const expectedPassword = matchedBoss?.password || storedExecutivePass || 'password123';
-      if (password === expectedPassword) {
-        onLogin({
-          id: matchedBoss?.id || DEFAULT_EXECUTIVE_ACCOUNT.id,
-          name: matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
-          email: matchedBoss?.email || DEFAULT_EXECUTIVE_ACCOUNT.email,
-          role: 'boss',
-        });
-        return;
-      } else {
-        setErrorMsg('Incorrect password for Executive Director account.');
-        return;
-      }
+      onLogin({
+        id: fbUid || matchedBoss?.id || DEFAULT_EXECUTIVE_ACCOUNT.id,
+        name: matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
+        email: matchedBoss?.email || DEFAULT_EXECUTIVE_ACCOUNT.email,
+        role: 'boss',
+        emailVerified: verified,
+      });
+      return;
     }
 
     // 2. Check any appointed Operations Managers
     const matchedManager = managers.find(
       (m) => m.email.toLowerCase().trim() === trimmedEmail
     );
-
     if (matchedManager) {
       const matchedEmployee = employees.find(
         (emp) => getEmployeeEmail(emp) === trimmedEmail
       );
-      // Expected password: exact manager password. If changed, 'password123' is strictly invalid!
-      const expectedPassword = matchedManager.password || matchedEmployee?.password || 'password123';
-      if (password === expectedPassword) {
-        onLogin({
-          id: matchedManager.id,
-          name: matchedManager.name || matchedEmployee?.name || 'Operations Manager',
-          email: matchedManager.email,
-          role: 'manager',
-          employeeId: matchedEmployee?.id,
-        });
-        return;
-      } else {
-        setErrorMsg('Incorrect password for manager account.');
-        return;
-      }
+      onLogin({
+        id: fbUid || matchedManager.id,
+        name: matchedManager.name || matchedEmployee?.name || 'Operations Manager',
+        email: matchedManager.email,
+        role: 'manager',
+        employeeId: matchedEmployee?.id,
+        emailVerified: verified,
+      });
+      return;
     }
 
     // 3. Check Employee Accounts safely
     const matchedEmployee = employees.find(
       (emp) => getEmployeeEmail(emp) === trimmedEmail
     );
-
     if (matchedEmployee) {
-      const expectedPassword = matchedEmployee.password || 'password123';
-      if (password === expectedPassword) {
-        onLogin({
-          id: matchedEmployee.id,
-          name: matchedEmployee.name || 'Staff Member',
-          email: matchedEmployee.email || getEmployeeEmail(matchedEmployee),
-          role: 'employee',
-          employeeId: matchedEmployee.id,
+      onLogin({
+        id: fbUid || matchedEmployee.id,
+        name: matchedEmployee.name || 'Staff Member',
+        email: matchedEmployee.email || getEmployeeEmail(matchedEmployee),
+        role: 'employee',
+        employeeId: matchedEmployee.id,
+        emailVerified: verified,
+      });
+      return;
+    }
+
+    // 4. Default: New verified employee registered in system
+    const newEmpId = `emp-${Date.now()}`;
+    const nameToUse = unverifiedAccount?.name || trimmedEmail.split('@')[0] || 'Staff Member';
+    onRegister(nameToUse, trimmedEmail, password || 'password123', 'part-time');
+    onLogin({
+      id: fbUid || newEmpId,
+      name: nameToUse,
+      email: trimmedEmail,
+      role: 'employee',
+      employeeId: newEmpId,
+      emailVerified: verified,
+    });
+  };
+
+  // Sign In submit handler with Firebase Auth and Email Verification check
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsSubmitting(true);
+
+    const trimmedEmail = email.trim().toLowerCase();
+
+    // Guard against removed demo accounts
+    if (DEMO_MANAGER_EMAILS.has(trimmedEmail)) {
+      setErrorMsg('This demo account is deactivated.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    // Try Firebase Authentication
+    try {
+      const fbUser = await signInWithFirebaseEmail(trimmedEmail, password);
+
+      // Check if email has been verified via Firebase
+      if (!fbUser.emailVerified) {
+        setIsSubmitting(false);
+        setUnverifiedAccount({
+          email: trimmedEmail,
+          firebaseUser: fbUser,
+          name: fbUser.displayName || trimmedEmail.split('@')[0],
+        });
+        setVerificationFeedback({
+          type: 'info',
+          msg: `Your email (${trimmedEmail}) is not verified yet. Please check your inbox or click "Resend Verification Email".`,
         });
         return;
+      }
+
+      // User email is verified!
+      completeLogin(true, fbUser.uid);
+      setIsSubmitting(false);
+      return;
+    } catch (firebaseErr: any) {
+      const errCode = firebaseErr?.code || '';
+      const errMsg = firebaseErr?.message || '';
+
+      // Check pre-seeded / local accounts if user is not in Firebase Auth yet
+      if (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential') {
+        const storedExecutivePass = localStorage.getItem('office_executive_password');
+        const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
+        const isBoss = trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss;
+        const expectedBossPass = matchedBoss?.password || storedExecutivePass || 'password123';
+
+        const matchedManager = managers.find((m) => m.email.toLowerCase().trim() === trimmedEmail);
+        const matchedEmployee = employees.find((emp) => getEmployeeEmail(emp) === trimmedEmail);
+        const expectedManagerPass = matchedManager?.password || matchedEmployee?.password || 'password123';
+        const expectedEmpPass = matchedEmployee?.password || 'password123';
+
+        const passwordMatchesLocal =
+          (isBoss && password === expectedBossPass) ||
+          (matchedManager && password === expectedManagerPass) ||
+          (matchedEmployee && password === expectedEmpPass);
+
+        if (passwordMatchesLocal) {
+          // Account exists in system records! Automatically provision into Firebase Auth and send verification link
+          try {
+            const displayName = matchedBoss?.name || matchedManager?.name || matchedEmployee?.name || 'User';
+            const { user: newFbUser } = await signUpWithFirebaseEmail(trimmedEmail, password, displayName);
+            setIsSubmitting(false);
+            setUnverifiedAccount({
+              email: trimmedEmail,
+              firebaseUser: newFbUser,
+              name: displayName,
+            });
+            setVerificationFeedback({
+              type: 'info',
+              msg: `A Firebase email verification link has been sent to ${trimmedEmail}. Please verify your email before entering.`,
+            });
+            return;
+          } catch (signUpErr: any) {
+            if (signUpErr?.code === 'auth/operation-not-allowed') {
+              // Firebase Email/Password not enabled in console yet; allow local entry
+              completeLogin(false);
+              setIsSubmitting(false);
+              return;
+            }
+            // If sign-up fails because email is already registered in Firebase with another pass:
+            setErrorMsg('Invalid password. If you registered previously, please verify your password or use "Forgot Password".');
+            setIsSubmitting(false);
+            return;
+          }
+        } else {
+          setErrorMsg('Invalid email or password. Please verify your credentials or click "Employee Register" to create an account.');
+          setIsSubmitting(false);
+          return;
+        }
+      } else if (errCode === 'auth/wrong-password') {
+        setErrorMsg('Incorrect password. Please try again or use "Forgot password?" below.');
+        setIsSubmitting(false);
+        return;
+      } else if (errCode === 'auth/operation-not-allowed') {
+        // Fallback for pre-configured accounts if Firebase Email/Pass provider is disabled
+        const storedExecutivePass = localStorage.getItem('office_executive_password');
+        const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
+        const isBoss = trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss;
+        const expectedBossPass = matchedBoss?.password || storedExecutivePass || 'password123';
+        if (isBoss && password === expectedBossPass) {
+          completeLogin(false);
+          setIsSubmitting(false);
+          return;
+        }
+        setErrorMsg(
+          'Email/Password sign-in is disabled in your Firebase console. Please enable Email/Password under Authentication > Sign-in method, or sign in using Google.'
+        );
+        setIsSubmitting(false);
+        return;
+      } else if (errCode === 'auth/too-many-requests') {
+        setErrorMsg('Too many unsuccessful attempts. Access temporarily locked for security. Please try again later or sign in with Google.');
+        setIsSubmitting(false);
+        return;
       } else {
-        setErrorMsg('Incorrect password for this employee account.');
+        setErrorMsg(errMsg || 'Failed to sign in. Please verify your credentials.');
+        setIsSubmitting(false);
         return;
       }
     }
-
-    setErrorMsg('No user account found matching this email address.');
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  // Register submit handler with Firebase Auth and instant verification email dispatch
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setSuccessMsg(null);
 
     const trimmedEmail = regEmail.trim().toLowerCase();
-    if (!regName.trim() || !trimmedEmail || !regPassword.trim()) {
+    const trimmedName = regName.trim();
+    const trimmedPass = regPassword.trim();
+
+    if (!trimmedName || !trimmedEmail || !trimmedPass) {
       setErrorMsg('Please fill in all registration fields.');
+      return;
+    }
+
+    if (trimmedPass.length < 6) {
+      setErrorMsg('Password must be at least 6 characters long for Firebase security.');
       return;
     }
 
@@ -156,32 +317,57 @@ export default function LoginView({
       return;
     }
 
-    if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase()) {
-      localStorage.setItem('office_executive_password', regPassword.trim());
-      setRegSuccess(`Executive Director account registered! Please sign in below.`);
-      setMode('signin');
-      setEmail(trimmedEmail);
-      setPassword(regPassword.trim());
-      return;
-    }
+    setIsSubmitting(true);
 
-    // Check if email already exists
-    const isAlreadyManager = managers.some((m) => m.email.toLowerCase().trim() === trimmedEmail);
-    if (
-      isAlreadyManager ||
-      employees.some((emp) => getEmployeeEmail(emp) === trimmedEmail)
-    ) {
-      setErrorMsg('An account with this email address already exists.');
-      return;
-    }
+    try {
+      // 1. Create user in Firebase Authentication & trigger email verification
+      const { user: newFbUser, emailSent } = await signUpWithFirebaseEmail(
+        trimmedEmail,
+        trimmedPass,
+        trimmedName
+      );
 
-    onRegister(regName.trim(), trimmedEmail, regPassword.trim(), 'part-time');
-    setRegSuccess(`Registration submitted for ${regName}! Please sign in below.`);
-    setMode('signin');
-    setEmail(trimmedEmail);
-    setPassword(regPassword.trim());
+      // 2. Register employee in application state & database
+      onRegister(trimmedName, trimmedEmail, trimmedPass, 'part-time');
+
+      setIsSubmitting(false);
+
+      // 3. Prompt user with the verification barrier
+      setUnverifiedAccount({
+        email: trimmedEmail,
+        firebaseUser: newFbUser,
+        name: trimmedName,
+      });
+
+      setVerificationFeedback({
+        type: 'success',
+        msg: emailSent
+          ? `Verification email sent to ${trimmedEmail}! Please check your inbox and click the verification link.`
+          : `Account created for ${trimmedEmail}! Please check your inbox to verify your email.`,
+      });
+      setResendCooldown(30);
+    } catch (firebaseErr: any) {
+      setIsSubmitting(false);
+      const errCode = firebaseErr?.code || '';
+      const errMsg = firebaseErr?.message || '';
+
+      if (errCode === 'auth/email-already-in-use') {
+        setErrorMsg('An account with this email address already exists. Please sign in or reset your password.');
+      } else if (errCode === 'auth/weak-password') {
+        setErrorMsg('Password is too weak. Please use at least 6 characters with mixed letters and numbers.');
+      } else if (errCode === 'auth/invalid-email') {
+        setErrorMsg('Please enter a valid email address.');
+      } else if (errCode === 'auth/operation-not-allowed') {
+        setErrorMsg(
+          'Email/Password sign-up is currently disabled in your Firebase project. Please enable Email/Password under Firebase Console > Authentication > Sign-in method, or use "Sign in with Google".'
+        );
+      } else {
+        setErrorMsg(errMsg || 'Registration failed. Please check your details and try again.');
+      }
+    }
   };
 
+  // Google Sign-In with Firebase Auth
   const handleGoogleSignIn = async () => {
     if (isGoogleSigningIn) return;
     setIsGoogleSigningIn(true);
@@ -189,12 +375,12 @@ export default function LoginView({
     try {
       const user = await signInWithGooglePopup();
       if (!user) {
-        // User closed or cancelled the popup
         setIsGoogleSigningIn(false);
         return;
       }
       const userEmail = user.email?.toLowerCase().trim() || '';
       const displayName = user.displayName || 'Google User';
+      const isVerified = user.emailVerified;
 
       const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === userEmail);
       if (userEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
@@ -203,12 +389,13 @@ export default function LoginView({
           name: displayName || matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
           email: userEmail,
           role: 'boss',
+          emailVerified: isVerified,
         });
         setIsGoogleSigningIn(false);
         return;
       }
 
-      // Check if user is assigned as Operations Manager by Executive Boss
+      // Check if user is assigned as Operations Manager
       const matchedManager = managers.find(
         (m) => m.email.toLowerCase().trim() === userEmail
       );
@@ -218,6 +405,7 @@ export default function LoginView({
           name: displayName || matchedManager.name || 'Operations Manager',
           email: userEmail,
           role: 'manager',
+          emailVerified: isVerified,
         });
         setIsGoogleSigningIn(false);
         return;
@@ -226,30 +414,114 @@ export default function LoginView({
       const matchedEmployee = employees.find((emp) => emp.email?.toLowerCase().trim() === userEmail);
       if (matchedEmployee) {
         onLogin({
-          id: matchedEmployee.id,
+          id: user.uid,
           name: matchedEmployee.name,
           email: matchedEmployee.email,
           role: 'employee',
           employeeId: matchedEmployee.id,
+          emailVerified: isVerified,
         });
         setIsGoogleSigningIn(false);
         return;
       }
 
-      // Automatically register employee with Google profile
+      // Automatically register new employee with Google profile
       const newEmpId = `emp-${Date.now()}`;
       onRegister(displayName, userEmail, 'google-authenticated', 'part-time');
       onLogin({
-        id: newEmpId,
+        id: user.uid,
         name: displayName,
         email: userEmail,
         role: 'employee',
         employeeId: newEmpId,
+        emailVerified: isVerified,
       });
       setIsGoogleSigningIn(false);
     } catch {
       setErrorMsg('Google Sign-In was cancelled or interrupted. You can also sign in with email and password.');
       setIsGoogleSigningIn(false);
+    }
+  };
+
+  // Re-check email verification status
+  const handleCheckVerification = async () => {
+    if (!unverifiedAccount) return;
+    setIsCheckingVerification(true);
+    setVerificationFeedback(null);
+    try {
+      const reloaded = await reloadFirebaseUser(unverifiedAccount.firebaseUser);
+      if (reloaded?.emailVerified) {
+        setVerificationFeedback({
+          type: 'success',
+          msg: 'Email successfully verified! Entering ChronosPay dashboard...',
+        });
+        setTimeout(() => {
+          completeLogin(true, reloaded.uid);
+        }, 800);
+      } else {
+        setVerificationFeedback({
+          type: 'error',
+          msg: 'Email is not verified yet. Please make sure to click the link inside the Firebase verification email, then click this button again.',
+        });
+      }
+    } catch (err: any) {
+      setVerificationFeedback({
+        type: 'error',
+        msg: err?.message || 'Could not verify status. Please try again.',
+      });
+    } finally {
+      setIsCheckingVerification(false);
+    }
+  };
+
+  // Resend verification email
+  const handleResendVerification = async () => {
+    if (resendCooldown > 0 || isResendingEmail || !unverifiedAccount) return;
+    setIsResendingEmail(true);
+    setVerificationFeedback(null);
+    try {
+      await sendFirebaseEmailVerification(unverifiedAccount.firebaseUser);
+      setVerificationFeedback({
+        type: 'success',
+        msg: `A fresh verification link has been sent to ${unverifiedAccount.email}! Please check your inbox and spam folder.`,
+      });
+      setResendCooldown(30);
+    } catch (err: any) {
+      if (err?.code === 'auth/too-many-requests') {
+        setVerificationFeedback({
+          type: 'error',
+          msg: 'Too many requests. Please wait a few moments before requesting another link.',
+        });
+      } else {
+        setVerificationFeedback({
+          type: 'error',
+          msg: err?.message || 'Failed to send verification email. Please try again.',
+        });
+      }
+    } finally {
+      setIsResendingEmail(false);
+    }
+  };
+
+  // Forgot password request
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotEmail.trim()) return;
+    setIsForgotSubmitting(true);
+    setForgotNotice(null);
+    try {
+      await sendFirebasePasswordReset(forgotEmail.trim());
+      setForgotNotice({
+        type: 'success',
+        msg: `Password reset link sent to ${forgotEmail.trim()}! Please check your inbox.`,
+      });
+    } catch (err: any) {
+      setForgotNotice({
+        type: 'error',
+        msg: err?.message || 'Failed to send password reset email. Ensure the email is registered.',
+      });
+    } finally {
+      setIsForgotSubmitting(false);
     }
   };
 
@@ -268,193 +540,164 @@ export default function LoginView({
         </p>
       </div>
 
-      {/* Main Login Card */}
+      {/* Main Card */}
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" id="login-card">
-        {/* Tab Toggle */}
-        <div className="grid grid-cols-2 p-1.5 bg-slate-100/80 border-b border-slate-200">
-          <button
-            type="button"
-            id="tab-sign-in"
-            onClick={() => {
-              setMode('signin');
-              setErrorMsg(null);
-            }}
-            className={`py-2.5 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
-              mode === 'signin'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5" /> Sign In
-          </button>
-          <button
-            type="button"
-            id="tab-register"
-            onClick={() => {
-              setMode('register');
-              setErrorMsg(null);
-            }}
-            className={`py-2.5 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
-              mode === 'register'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <UserPlus className="w-3.5 h-3.5" /> Employee Register
-          </button>
-        </div>
-
-        <div className="p-6 sm:p-8">
-          {/* Error / Success Notifications */}
-          <AnimatePresence>
-            {errorMsg && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-xs text-rose-700 font-medium"
-                id="login-error-alert"
-              >
-                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
-              </motion.div>
-            )}
-
-            {regSuccess && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="mb-5 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-xs text-emerald-700 font-medium"
-                id="login-success-alert"
-              >
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                <span>{regSuccess}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* SIGN IN FORM */}
-          {mode === 'signin' ? (
-            <form onSubmit={handleSignIn} className="space-y-4" id="form-sign-in">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Email Address
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <Mail className="w-4 h-4" />
-                  </div>
-                  <input
-                    type="email"
-                    id="login-email-input"
-                    required
-                    placeholder="e.g. your.email@company.com or proyocollection@gmail.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
-                  />
-                </div>
+        {/* VIEW 1: UNVERIFIED EMAIL BARRIER */}
+        {unverifiedAccount ? (
+          <div className="p-6 sm:p-8" id="unverified-email-screen">
+            <div className="text-center mb-6">
+              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 shadow-xs mb-3">
+                <MailCheck className="w-7 h-7 animate-pulse" />
               </div>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                Email Verification Required
+              </h2>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                Google Firebase security requires you to verify your email before accessing your account.
+              </p>
+            </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Password
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    id="login-password-input"
-                    required
-                    placeholder="Enter password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 mb-5 text-center">
+              <span className="text-[11px] font-bold text-slate-500 block mb-0.5">Verification sent to:</span>
+              <span className="text-xs font-mono font-bold text-slate-900 break-all">{unverifiedAccount.email}</span>
+            </div>
+
+            {/* Status alerts */}
+            <AnimatePresence>
+              {verificationFeedback && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  className={`mb-5 p-3.5 rounded-xl border text-xs font-medium flex items-start gap-2.5 ${
+                    verificationFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : verificationFeedback.type === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : 'bg-blue-50 border-blue-200 text-blue-800'
+                  }`}
+                >
+                  {verificationFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{verificationFeedback.msg}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Step-by-step verification instructions */}
+            <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3.5 mb-6 text-xs text-amber-900 space-y-1.5">
+              <div className="font-bold flex items-center gap-1.5">
+                <HelpCircle className="w-3.5 h-3.5 text-amber-600" /> How to verify:
               </div>
+              <ol className="list-decimal list-inside text-[11px] text-amber-800 space-y-1">
+                <li>Open your email inbox and look for the verification email.</li>
+                <li>Check your <strong>Spam or Junk folder</strong> if you don't see it.</li>
+                <li>Click the confirmation link in the email.</li>
+                <li>Return here and click <strong>"I Have Verified My Email"</strong>.</li>
+              </ol>
+            </div>
 
+            <div className="space-y-3">
               <button
-                type="submit"
-                id="submit-sign-in"
-                className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer mt-2"
+                type="button"
+                id="btn-check-verification"
+                disabled={isCheckingVerification}
+                onClick={handleCheckVerification}
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
               >
-                Sign In to Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                {isCheckingVerification ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" /> Checking Verification Status...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" /> I Have Verified My Email
+                  </>
+                )}
               </button>
-
-              <div className="relative my-4">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-slate-200"></div>
-                </div>
-                <div className="relative flex justify-center text-[10px] uppercase font-bold text-slate-400">
-                  <span className="bg-white px-2">or connect with</span>
-                </div>
-              </div>
 
               <button
                 type="button"
-                id="google-sign-in-btn"
-                disabled={isGoogleSigningIn}
-                onClick={handleGoogleSignIn}
-                className="w-full py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition flex items-center justify-center gap-2.5 cursor-pointer"
+                id="btn-resend-verification"
+                disabled={resendCooldown > 0 || isResendingEmail}
+                onClick={handleResendVerification}
+                className="w-full py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
               >
-                <svg className="w-4 h-4" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                {isGoogleSigningIn ? 'Connecting to Google...' : 'Sign in with Google'}
+                {isResendingEmail ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Sending email...
+                  </>
+                ) : resendCooldown > 0 ? (
+                  `Resend link in ${resendCooldown}s`
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" /> Resend Verification Email
+                  </>
+                )}
               </button>
-            </form>
-          ) : (
-            /* EMPLOYEE REGISTRATION FORM */
-            <form onSubmit={handleRegisterSubmit} className="space-y-4" id="form-register">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Full Name
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <User className="w-4 h-4" />
-                  </div>
-                  <input
-                    type="text"
-                    id="reg-name-input"
-                    required
-                    placeholder="e.g. Sarah Jenkins"
-                    value={regName}
-                    onChange={(e) => setRegName(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
-                  />
-                </div>
-              </div>
 
+              <button
+                type="button"
+                onClick={async () => {
+                  await logOutFirebase();
+                  setUnverifiedAccount(null);
+                  setVerificationFeedback(null);
+                }}
+                className="w-full py-2 text-slate-500 hover:text-slate-800 text-xs font-semibold transition flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+              </button>
+            </div>
+          </div>
+        ) : showForgotPassword ? (
+          /* VIEW 2: FORGOT PASSWORD DRAWER */
+          <div className="p-6 sm:p-8" id="forgot-password-screen">
+            <div className="mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForgotPassword(false);
+                  setForgotNotice(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 transition mb-3 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+              </button>
+              <h2 className="text-xl font-extrabold text-slate-900">Reset Password</h2>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                Enter your registered email and Google Firebase will send you a password reset link.
+              </p>
+            </div>
+
+            <AnimatePresence>
+              {forgotNotice && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  className={`mb-5 p-3.5 rounded-xl border text-xs font-medium flex items-start gap-2.5 ${
+                    forgotNotice.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {forgotNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{forgotNotice.msg}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Work Email
+                  Account Email
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -462,65 +705,322 @@ export default function LoginView({
                   </div>
                   <input
                     type="email"
-                    id="reg-email-input"
                     required
-                    placeholder="e.g. sarah@company.com"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
+                    placeholder="e.g. employee@company.com"
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Create Password
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    id="reg-password-input"
-                    required
-                    placeholder="Choose a password"
-                    value={regPassword}
-                    onChange={(e) => setRegPassword(e.target.value)}
-                    className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-400 font-medium mt-1.5">
-                  Your manager will review your registration, assign employment type (Full-Time or Part-Time), and configure salary settings.
-                </p>
-              </div>
-
               <button
                 type="submit"
-                id="submit-register"
-                className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer mt-2"
+                disabled={isForgotSubmitting}
+                className="w-full py-3 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer mt-2"
               >
-                Submit Registration <ArrowRight className="w-3.5 h-3.5" />
+                {isForgotSubmitting ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Sending Reset Link...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" /> Send Reset Link
+                  </>
+                )}
               </button>
             </form>
-          )}
+          </div>
+        ) : (
+          /* VIEW 3: STANDARD SIGN IN & REGISTRATION FORMS */
+          <>
+            {/* Tab Toggle */}
+            <div className="grid grid-cols-2 p-1.5 bg-slate-100/80 border-b border-slate-200">
+              <button
+                type="button"
+                id="tab-sign-in"
+                onClick={() => {
+                  setMode('signin');
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
+                className={`py-2.5 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  mode === 'signin'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" /> Sign In
+              </button>
+              <button
+                type="button"
+                id="tab-register"
+                onClick={() => {
+                  setMode('register');
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
+                className={`py-2.5 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" /> Employee Register
+              </button>
+            </div>
 
-          {/* ADMINISTRATIVE & STAFF ACCESS GUIDE */}
-          
-        </div>
+            <div className="p-6 sm:p-8">
+              {/* Error / Success Notifications */}
+              <AnimatePresence>
+                {errorMsg && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-xs text-rose-700 font-medium"
+                    id="login-error-alert"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </motion.div>
+                )}
+
+                {successMsg && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    className="mb-5 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-xs text-emerald-700 font-medium"
+                    id="login-success-alert"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    <span>{successMsg}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* SIGN IN FORM */}
+              {mode === 'signin' ? (
+                <form onSubmit={handleSignIn} className="space-y-4" id="form-sign-in">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Email Address
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Mail className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="email"
+                        id="login-email-input"
+                        required
+                        placeholder="e.g. employee@company.com or proyocollection@gmail.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowForgotPassword(true);
+                          setForgotEmail(email);
+                        }}
+                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 transition cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="w-4 h-4" />
+                      </div>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        id="login-password-input"
+                        required
+                        placeholder="Enter password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    id="submit-sign-in"
+                    disabled={isSubmitting}
+                    className="w-full py-3 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer mt-2"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Authenticating...
+                      </>
+                    ) : (
+                      <>
+                        Sign In to Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                      </>
+                    )}
+                  </button>
+
+                  <div className="relative my-4">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-slate-200"></div>
+                    </div>
+                    <div className="relative flex justify-center text-[10px] uppercase font-bold text-slate-400">
+                      <span className="bg-white px-2">or connect with Google Firebase</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    id="google-sign-in-btn"
+                    disabled={isGoogleSigningIn}
+                    onClick={handleGoogleSignIn}
+                    className="w-full py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition flex items-center justify-center gap-2.5 cursor-pointer"
+                  >
+                    <svg className="w-4 h-4" viewBox="0 0 24 24">
+                      <path
+                        fill="#4285F4"
+                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                      />
+                    </svg>
+                    {isGoogleSigningIn ? 'Connecting to Google...' : 'Sign in with Google Firebase'}
+                  </button>
+                </form>
+              ) : (
+                /* EMPLOYEE REGISTRATION FORM WITH EMAIL VERIFICATION */
+                <form onSubmit={handleRegisterSubmit} className="space-y-4" id="form-register">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Full Name
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <UserIcon className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        id="reg-name-input"
+                        required
+                        placeholder="e.g. Sarah Jenkins"
+                        value={regName}
+                        onChange={(e) => setRegName(e.target.value)}
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Work Email
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Mail className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="email"
+                        id="reg-email-input"
+                        required
+                        placeholder="e.g. sarah@company.com"
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Create Password <span className="text-slate-400 font-normal">(Min 6 chars)</span>
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="w-4 h-4" />
+                      </div>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        id="reg-password-input"
+                        required
+                        minLength={6}
+                        placeholder="Choose a password (min 6 chars)"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-[11px] text-indigo-900 flex items-start gap-2">
+                    <MailCheck className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <span>
+                      An email verification link will be sent automatically by Google Firebase to activate your account upon submission.
+                    </span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    id="submit-register"
+                    disabled={isSubmitting}
+                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer mt-2"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Creating & Sending Link...
+                      </>
+                    ) : (
+                      <>
+                        Submit & Verify Email <ArrowRight className="w-3.5 h-3.5" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Footer Info */}
       <div className="mt-8 text-center text-xs text-slate-400 font-medium flex items-center gap-2">
         <ShieldCheck className="w-4 h-4 text-emerald-500" />
-        <span>Role-Based Access: Managers oversee operations; Employees access personal logs.</span>
+        <span>Secured with Google Firebase Authentication & Real-time Database</span>
       </div>
     </div>
   );
