@@ -58,6 +58,7 @@ export interface EmployeeNotification {
 export interface Employee {
   id: string;
   name: string;
+  designation?: string; // Designation set by Manager
   email: string;
   password?: string;
   hourlyRate: number;
@@ -71,9 +72,15 @@ export interface Employee {
   isApproved: boolean; // false for pending registrations
   employeeType?: 'part-time' | 'full-time';
   fixedSalary?: number; // fixed monthly salary for full-time employee
-  dutyStartTime?: string; // fixed duty start time e.g. "09:00"
-  dutyEndTime?: string; // fixed duty end time e.g. "18:00"
+  dutyStartTime?: string; // fixed duty start time e.g. "09:00" (for part-time: used only for calculating overtime)
+  dutyEndTime?: string; // fixed duty end time e.g. "18:00" (for part-time: used only for calculating overtime)
+  attendanceEditUnlocked?: boolean; // Manager lock/unlock: false/undefined = Locked (can only edit 2 days previous attendance), true = Unlocked (special case: can edit 2+ days previous attendance)
   status?: 'active' | 'suspended'; // 'active' (running) or 'suspended' staff
+  activeCheckIn?: {
+    date: string;
+    clockIn: string;
+    startedAt?: string;
+  } | null;
 }
 
 export interface Attendance {

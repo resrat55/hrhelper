@@ -259,4 +259,129 @@ export async function changePasswordViaApi(params: {
   }
 }
 
+// ===================== GEOFENCE VERIFICATION API =====================
+export interface PhoneGeoSessionData {
+  sessionId: string;
+  employeeId: string;
+  employeeName: string;
+  status: 'pending' | 'verified' | 'outside' | 'low_accuracy' | 'expired';
+  createdAt: number;
+  expiresAt: number;
+  verifiedAt?: string;
+  deviceInfo?: string;
+  coordinates?: {
+    latitude: number;
+    longitude: number;
+  };
+  accuracy?: number;
+  distanceMeters?: number;
+  verificationToken?: string;
+  message?: string;
+}
+
+export async function createPhoneGeoSessionApi(
+  employeeId: string,
+  employeeName?: string
+): Promise<{ success: boolean; session?: PhoneGeoSessionData; office?: any; message?: string }> {
+  try {
+    const res = await fetch(`${BASE_URL}/api/attendance/geo-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employeeId, employeeName }),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { success: false, message: err.message || 'Failed to create QR session' };
+  }
+}
+
+export async function fetchPhoneGeoSessionApi(
+  sessionId: string
+): Promise<{ success: boolean; session?: PhoneGeoSessionData; office?: any; message?: string }> {
+  try {
+    const res = await fetch(`${BASE_URL}/api/attendance/geo-session/${encodeURIComponent(sessionId)}`);
+    return await res.json();
+  } catch (err: any) {
+    return { success: false, message: err.message || 'Failed to fetch QR session' };
+  }
+}
+
+export async function verifyPhoneLocationViaApi(
+  sessionId: string,
+  payload: {
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+    deviceInfo?: string;
+  }
+): Promise<{
+  verified: boolean;
+  status: string;
+  session?: PhoneGeoSessionData;
+  office?: any;
+  message?: string;
+}> {
+  try {
+    const res = await fetch(`${BASE_URL}/api/attendance/geo-session/${encodeURIComponent(sessionId)}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { verified: false, status: 'error', message: err.message || 'Network error verifying location' };
+  }
+}
+
+export async function resetPhoneGeoSessionApi(
+  sessionId: string
+): Promise<{ success: boolean; session?: PhoneGeoSessionData }> {
+  try {
+    const res = await fetch(`${BASE_URL}/api/attendance/geo-session/${encodeURIComponent(sessionId)}/reset`, {
+      method: 'POST',
+    });
+    return await res.json();
+  } catch {
+    return { success: false };
+  }
+}
+
+export async function verifyGeofenceViaApi(payload: {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  employeeId?: string;
+  timestamp?: number;
+}): Promise<{
+  verified: boolean;
+  status: string;
+  distanceMeters: number;
+  allowedRadiusMeters: number;
+  accuracyMeters: number;
+  message: string;
+  verificationToken?: string;
+  verifiedAt?: string;
+}> {
+  try {
+    const res = await fetch(`${BASE_URL}/api/attendance/verify-geofence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    return data;
+  } catch (err: any) {
+    console.warn('Backend geofence verification failed, returning client fallback', err);
+    return {
+      verified: false,
+      status: 'error',
+      distanceMeters: 0,
+      allowedRadiusMeters: 100,
+      accuracyMeters: payload.accuracy,
+      message: 'Failed to contact server for backend geofence verification.',
+    };
+  }
+}
+
+
 

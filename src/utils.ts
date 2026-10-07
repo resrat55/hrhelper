@@ -208,6 +208,8 @@ export function calculateFullTimeShiftMetrics(
   const dayName = dateVal ? getDayName(dateVal) : '';
   const isWeekendShift = (employee.daysOff || []).includes(dayName);
 
+  const isPartTime = (employee.employeeType || 'part-time') === 'part-time';
+
   let lateHours = 0;
   let earlyLeaveHours = 0;
   let overtimeHours = 0;
@@ -216,13 +218,16 @@ export function calculateFullTimeShiftMetrics(
     // Weekend shift: all hours count as overtime
     overtimeHours = Math.max(0, tOut - tIn);
   } else {
-    // 1. Late Enter: arrived after fixed duty start time (e.g. 10:00 AM instead of 09:00 AM -> 1 hr)
-    if (tIn > dStart) {
-      lateHours = Math.max(0, Math.min(dEnd, tIn) - dStart);
-    }
-    // 2. Early Leave: left before fixed duty end time (e.g. 05:00 PM instead of 06:00 PM -> 1 hr)
-    if (tOut < dEnd) {
-      earlyLeaveHours = Math.max(0, dEnd - Math.max(dStart, tOut));
+    // For part-time employees, fixed attendance time is ONLY for calculating overtime (no late/early-leave tracking)
+    if (!isPartTime) {
+      // 1. Late Enter: arrived after fixed duty start time (e.g. 10:00 AM instead of 09:00 AM -> 1 hr)
+      if (tIn > dStart) {
+        lateHours = Math.max(0, Math.min(dEnd, tIn) - dStart);
+      }
+      // 2. Early Leave: left before fixed duty end time (e.g. 05:00 PM instead of 06:00 PM -> 1 hr)
+      if (tOut < dEnd) {
+        earlyLeaveHours = Math.max(0, dEnd - Math.max(dStart, tOut));
+      }
     }
     // 3. Early Arrival Overtime: arrived before scheduled duty start time (e.g. 07:00 instead of 09:00 -> 2 hrs OT)
     const earlyArrivalOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
@@ -377,6 +382,10 @@ export function calculateEmployeeSalary(
       if (metrics.unworkedHours > 0) {
         unworkedShiftsCount++;
       }
+    } else {
+      // Part-time employee: fixed attendance time is used ONLY for calculating overtime
+      const metrics = calculateFullTimeShiftMetrics(employee, att.clockIn, att.clockOut, att.date);
+      overtimeHours += metrics.overtimeHours;
     }
   });
 
@@ -393,6 +402,7 @@ export function calculateEmployeeSalary(
     // for reporting and management reviews, but do NOT reduce or deduct from the fixed monthly salary.
     grossSalary = fixedSal + overtimePay + nightBonusTotal;
   } else {
+    overtimePay = Math.round(overtimeHours * employee.hourlyRate * 100) / 100;
     nightBonusTotal = nightShiftsCount * employee.nightBonus;
     grossSalary = totalHours * employee.hourlyRate + nightBonusTotal;
   }
@@ -445,59 +455,145 @@ export function calculateEmployeeSalary(
 export interface AutoAbsenceAlert {
   employeeId: string;
   employeeName: string;
+  designation: string;
+  employeeType: 'part-time' | 'full-time';
+  dutyStartTime: string;
+  dutyEndTime: string;
+  daysOff: string[];
   date: string;
   dayOfWeek: string;
+  daysAgo: number;
+  missedDutyHours: number;
+  isToday: boolean;
+  isBeforeJoinDate: boolean;
+  joinDateStr: string;
+}
+
+export interface AutoAbsenceOptions {
+  lookbackDays?: number;
+  respectJoinDate?: boolean;
+  monthFilter?: string;
+  includeToday?: boolean;
 }
 
 export function detectAutoAbsences(
   employees: Employee[],
   attendances: Attendance[],
-  currentDateStr: string = '2026-07-12'
+  currentDateStr?: string,
+  options?: AutoAbsenceOptions
 ): AutoAbsenceAlert[] {
   const alerts: AutoAbsenceAlert[] = [];
-  const activeEmployees = employees.filter((e) => e.isApproved);
+  const realTodayStr =
+    !currentDateStr || currentDateStr === '2026-07-12'
+      ? getLocalTodayDateStr()
+      : currentDateStr;
 
-  activeEmployees.forEach((emp) => {
-    // Look back up to 14 days from current date or starting from employee's createdAt, whichever is more recent
-    const start = new Date(emp.createdAt || '2026-07-01');
-    const end = new Date(currentDateStr);
-    
-    // limit start date to max 14 days ago
-    const fourteenDaysAgo = new Date(currentDateStr);
-    fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-    
-    const actualStart = start > fourteenDaysAgo ? start : fourteenDaysAgo;
-    
-    const current = new Date(actualStart);
-    while (current <= end) {
-      const dateStr = current.toISOString().split('T')[0];
+  const lookbackDays = options?.lookbackDays ?? 14;
+  const respectJoinDate = options?.respectJoinDate ?? false;
+  const includeToday = options?.includeToday ?? true;
+  const monthFilter = options?.monthFilter;
+
+  const activeRunningEmployees = employees.filter(
+    (e) => e.isApproved !== false && (e.status || 'active') !== 'suspended'
+  );
+
+  const [ty, tm, td] = realTodayStr.split('-').map(Number);
+  const todayLocal = new Date(ty, (tm || 1) - 1, td || 1);
+
+  activeRunningEmployees.forEach((emp) => {
+    const dutyStart = emp.dutyStartTime || '09:00';
+    const dutyEnd = emp.dutyEndTime || '18:00';
+    const missedDutyHours = Math.max(1, calculateHoursWorked(dutyStart, dutyEnd));
+
+    // Determine employee join date in YYYY-MM-DD
+    let joinDateStr = realTodayStr;
+    if (emp.createdAt) {
+      const parsedJoin = new Date(emp.createdAt);
+      if (!isNaN(parsedJoin.getTime())) {
+        const jy = parsedJoin.getFullYear();
+        const jm = String(parsedJoin.getMonth() + 1).padStart(2, '0');
+        const jd = String(parsedJoin.getDate()).padStart(2, '0');
+        joinDateStr = `${jy}-${jm}-${jd}`;
+      } else if (emp.createdAt.length >= 10) {
+        joinDateStr = emp.createdAt.slice(0, 10);
+      }
+    }
+
+    let windowStart = new Date(todayLocal);
+    let windowEnd = new Date(todayLocal);
+    if (!includeToday) {
+      windowEnd.setDate(windowEnd.getDate() - 1);
+    }
+
+    if (monthFilter && monthFilter !== 'all' && monthFilter.includes('-')) {
+      const [my, mm] = monthFilter.split('-').map(Number);
+      if (!isNaN(my) && !isNaN(mm)) {
+        windowStart = new Date(my, mm - 1, 1);
+        const lastDayOfMonth = new Date(my, mm, 0);
+        windowEnd = lastDayOfMonth < windowEnd ? lastDayOfMonth : windowEnd;
+      }
+    } else {
+      windowStart.setDate(windowStart.getDate() - Math.max(1, lookbackDays - 1));
+    }
+
+    if (respectJoinDate && joinDateStr) {
+      const [jy, jm, jd] = joinDateStr.split('-').map(Number);
+      if (!isNaN(jy) && !isNaN(jm) && !isNaN(jd)) {
+        const joinDt = new Date(jy, jm - 1, jd);
+        if (joinDt > windowStart) {
+          windowStart = joinDt;
+        }
+      }
+    }
+
+    const cursor = new Date(windowStart);
+    while (cursor <= windowEnd) {
+      const cy = cursor.getFullYear();
+      const cm = String(cursor.getMonth() + 1).padStart(2, '0');
+      const cd = String(cursor.getDate()).padStart(2, '0');
+      const dateStr = `${cy}-${cm}-${cd}`;
       const dayOfWeek = getDayName(dateStr);
-      
-      // If not a customized day off / weekend day
+
+      // Only check scheduled workdays (days not in employee's customized daysOff)
       if (!(emp.daysOff || []).includes(dayOfWeek)) {
-        // Check if there is an attendance entry
         const hasAttendance = attendances.some(
           (a) => a.employeeId === emp.id && a.date === dateStr
         );
-        
-        // Check if they are already manually marked as unauthorized absent on this date
+        const isCheckedInOnDate = Boolean(
+          emp.activeCheckIn && emp.activeCheckIn.date === dateStr
+        );
         const isManuallyAbsent = (emp.unauthorizedAbsences || []).includes(dateStr);
-        
-        if (!hasAttendance && !isManuallyAbsent) {
+
+        if (!hasAttendance && !isCheckedInOnDate && !isManuallyAbsent) {
+          const daysAgo = getAttendanceDaysAgo(dateStr, realTodayStr);
           alerts.push({
             employeeId: emp.id,
             employeeName: emp.name,
+            designation:
+              emp.designation ||
+              (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
+            employeeType: emp.employeeType || 'part-time',
+            dutyStartTime: dutyStart,
+            dutyEndTime: dutyEnd,
+            daysOff: emp.daysOff || [],
             date: dateStr,
             dayOfWeek,
+            daysAgo,
+            missedDutyHours,
+            isToday: dateStr === realTodayStr,
+            isBeforeJoinDate: dateStr < joinDateStr,
+            joinDateStr,
           });
         }
       }
-      current.setDate(current.getDate() + 1);
+      cursor.setDate(cursor.getDate() + 1);
     }
   });
 
-  // Sort by date descending
-  return alerts.sort((a, b) => b.date.localeCompare(a.date));
+  // Sort by date descending, then employee name
+  return alerts.sort(
+    (a, b) => b.date.localeCompare(a.date) || a.employeeName.localeCompare(b.employeeName)
+  );
 }
 
 // Returns a sortable unix timestamp or ISO comparable value for an AdvanceRequest.
@@ -561,3 +657,196 @@ export function formatAdvanceDateTime(date: string, time?: string, createdAt?: s
     fullFormatted: `${dateFormatted} at ${timeFormatted}`,
   };
 }
+
+// Get current local date in YYYY-MM-DD format
+export function getLocalTodayDateStr(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+// Get current local time in HH:MM 24-hour format
+export function getCurrentTime24h(): string {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+// Return the earliest date (YYYY-MM-DD) within the allowed 2-day window (today - 2 days)
+export function getMinEditableDateStr(referenceTodayStr?: string): string {
+  const todayStr = referenceTodayStr || getLocalTodayDateStr();
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() - 2);
+  const minY = dt.getFullYear();
+  const minM = String(dt.getMonth() + 1).padStart(2, '0');
+  const minD = String(dt.getDate()).padStart(2, '0');
+  return `${minY}-${minM}-${minD}`;
+}
+
+// Return number of days between referenceTodayStr (default today) and attDateStr
+export function getAttendanceDaysAgo(attDateStr: string, referenceTodayStr?: string): number {
+  if (!attDateStr || !attDateStr.includes('-')) return 999;
+  const todayStr = referenceTodayStr || getLocalTodayDateStr();
+  const [ty, tm, td] = todayStr.split('-').map(Number);
+  const [ay, am, ad] = attDateStr.split('-').map(Number);
+  if (isNaN(ty) || isNaN(tm) || isNaN(td) || isNaN(ay) || isNaN(am) || isNaN(ad)) return 999;
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  const attUtc = Date.UTC(ay, am - 1, ad);
+  return Math.floor((todayUtc - attUtc) / (1000 * 60 * 60 * 24));
+}
+
+// Every employee can only update or delete attendance till previous 2 days (today, 1 day ago, 2 days ago)
+export function isAttendanceWithinEditableWindow(attDateStr: string, referenceTodayStr?: string): boolean {
+  const diffDays = getAttendanceDaysAgo(attDateStr, referenceTodayStr);
+  return diffDays >= 0 && diffDays <= 2;
+}
+
+// Check if an employee can edit/delete an attendance record:
+// 1. First check if Manager has Unlocked attendance editing for this employee (special case: allows editing 2+ days previous attendance).
+// 2. If Locked by Manager (default), only allow editing/deleting up to 2 days previous attendance.
+export function canEmployeeEditAttendance(
+  attDateStr: string,
+  attendanceEditUnlocked?: boolean,
+  referenceTodayStr?: string
+): boolean {
+  if (attendanceEditUnlocked === true) {
+    return true;
+  }
+  return isAttendanceWithinEditableWindow(attDateStr, referenceTodayStr);
+}
+
+// Parse "HH:MM" into minutes since 00:00
+export function parseTimeToMinutes(timeStr: string): number {
+  if (!timeStr || !timeStr.includes(':')) return 0;
+  const [h, m] = timeStr.split(':').map(Number);
+  return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
+}
+
+// Format minutes since 00:00 back to "HH:MM" (24h)
+export function formatMinutesTo24h(totalMinutes: number): string {
+  const normalized = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+// Format "HH:MM" (24h) to "h:mm AM/PM"
+export function format24hTo12h(timeStr: string): string {
+  if (!timeStr || !timeStr.includes(':')) return timeStr;
+  const [hRaw, mRaw] = timeStr.split(':').map(Number);
+  if (isNaN(hRaw) || isNaN(mRaw)) return timeStr;
+  const h = ((hRaw % 24) + 24) % 24;
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(mRaw).padStart(2, '0')} ${ampm}`;
+}
+
+// Return the earliest allowed next check-in time (last clockOut + 1 minute) for a date with existing shifts
+export function getNextAllowedCheckInTimeForDate(existingDayShifts: Attendance[]): string | null {
+  if (!existingDayShifts || existingDayShifts.length === 0) return null;
+  let maxOutMin = -1;
+  existingDayShifts.forEach((att) => {
+    const inMin = parseTimeToMinutes(att.clockIn);
+    let outMin = parseTimeToMinutes(att.clockOut);
+    if (outMin <= inMin) outMin += 1440;
+    if (outMin > maxOutMin) {
+      maxOutMin = outMin;
+    }
+  });
+  if (maxOutMin < 0) return null;
+  return formatMinutesTo24h(maxOutMin + 1);
+}
+
+// Validate a Check-In time on a date against existing shifts on the same day.
+// Rule: Cannot check in during or at the exact end minute of an existing shift.
+// E.g. if checked in 10:00 AM and checked out 5:00 PM (17:00), next check-in on the same day must be from 5:01 PM (17:01).
+export function validateSameDayCheckInTime(
+  existingDayShifts: Attendance[],
+  checkInTime: string
+): {
+  valid: boolean;
+  conflictingShift?: Attendance;
+  requiredNextCheckIn?: string;
+  message?: string;
+} {
+  if (!existingDayShifts || existingDayShifts.length === 0) {
+    return { valid: true };
+  }
+  const newInMin = parseTimeToMinutes(checkInTime);
+  for (const att of existingDayShifts) {
+    const inMin = parseTimeToMinutes(att.clockIn);
+    let outMin = parseTimeToMinutes(att.clockOut);
+    if (outMin <= inMin) outMin += 1440;
+
+    if (newInMin >= inMin && newInMin <= outMin) {
+      const requiredNext = formatMinutesTo24h(outMin + 1);
+      return {
+        valid: false,
+        conflictingShift: att,
+        requiredNextCheckIn: requiredNext,
+        message: `Same-day time conflict: You already logged ${format24hTo12h(att.clockIn)} – ${format24hTo12h(att.clockOut)} (${att.clockIn} – ${att.clockOut}) today. Your next check-in must be from ${format24hTo12h(requiredNext)} (${requiredNext}) or later.`,
+      };
+    }
+  }
+  return { valid: true };
+}
+
+// Validate a full shift [clockIn, clockOut] against existing shifts on the same day.
+// Rule: Multiple shifts on the same day are allowed, but times cannot overlap or share the same boundary minute.
+// E.g. if Shift 1 is 10:00–17:00 (10:00 AM – 5:00 PM), Shift 2 after it must start at 17:01 (5:01 PM) or later.
+export function validateSameDayShiftRange(
+  existingDayShifts: Attendance[],
+  clockIn: string,
+  clockOut: string,
+  excludeShiftId?: string
+): {
+  valid: boolean;
+  conflictingShift?: Attendance;
+  requiredNextCheckIn?: string;
+  message?: string;
+} {
+  if (!clockIn || !clockOut) {
+    return { valid: false, message: 'Please provide both Clock-In and Clock-Out times.' };
+  }
+  const newInMin = parseTimeToMinutes(clockIn);
+  let newOutMin = parseTimeToMinutes(clockOut);
+  if (newOutMin <= newInMin) newOutMin += 1440;
+
+  for (const att of existingDayShifts) {
+    if (excludeShiftId && att.id === excludeShiftId) continue;
+    const inMin = parseTimeToMinutes(att.clockIn);
+    let outMin = parseTimeToMinutes(att.clockOut);
+    if (outMin <= inMin) outMin += 1440;
+
+    // Overlap or touching at the exact boundary minute (e.g. 17:00 and 17:00)
+    if (newInMin <= outMin && newOutMin >= inMin) {
+      const requiredNext = formatMinutesTo24h(outMin + 1);
+      return {
+        valid: false,
+        conflictingShift: att,
+        requiredNextCheckIn: requiredNext,
+        message: `Same-day time conflict: Shift ${format24hTo12h(att.clockIn)} – ${format24hTo12h(att.clockOut)} (${att.clockIn} – ${att.clockOut}) is already logged on this day. Next shift after ${format24hTo12h(att.clockOut)} must check in from ${format24hTo12h(requiredNext)} (${requiredNext}) or later.`,
+      };
+    }
+  }
+  return { valid: true };
+}
+
+// Check if an employee is working today (either currently checked in via button OR has a logged shift today)
+export function isEmployeeWorkingOnDate(
+  emp: Employee,
+  attendances: Attendance[],
+  referenceTodayStr?: string
+): boolean {
+  const todayStr = referenceTodayStr || getLocalTodayDateStr();
+  if (emp.activeCheckIn && emp.activeCheckIn.date === todayStr) {
+    return true;
+  }
+  return attendances.some((att) => att.employeeId === emp.id && att.date === todayStr);
+}
+
+

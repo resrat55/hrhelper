@@ -23,6 +23,7 @@ import {
   CheckCircle,
   PauseCircle,
   Lock,
+  Unlock,
   Crown,
   Send,
   Mail,
@@ -34,6 +35,10 @@ import {
   UserCheck,
   AlertCircle,
   KeyRound,
+  Printer,
+  Download,
+  BarChart3,
+  CalendarOff,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss } from '../types';
 import {
@@ -43,8 +48,13 @@ import {
   formatCurrency,
   formatAdvanceDateTime,
   getAdvanceTimestamp,
+  getLocalTodayDateStr,
+  getDayName,
+  format24hTo12h,
+  isEmployeeWorkingOnDate,
 } from '../utils';
 import MessagingCenter from './MessagingCenter';
+import ReportsCenter from './ReportsCenter';
 
 interface AdminViewProps {
   employees: Employee[];
@@ -74,7 +84,8 @@ interface AdminViewProps {
     email?: string,
     password?: string,
     dutyStartTime?: string,
-    dutyEndTime?: string
+    dutyEndTime?: string,
+    designation?: string
   ) => void;
   onApproveEmployee: (
     id: string,
@@ -85,7 +96,8 @@ interface AdminViewProps {
     employeeType?: 'part-time' | 'full-time',
     fixedSalary?: number,
     dutyStartTime?: string,
-    dutyEndTime?: string
+    dutyEndTime?: string,
+    designation?: string
   ) => void;
   onDeleteEmployee: (id: string) => void;
   onUpdateRates: (
@@ -96,7 +108,8 @@ interface AdminViewProps {
     employeeType?: 'part-time' | 'full-time',
     fixedSalary?: number,
     dutyStartTime?: string,
-    dutyEndTime?: string
+    dutyEndTime?: string,
+    designation?: string
   ) => void;
   onApproveAdvance: (id: string) => void;
   onRejectAdvance: (id: string) => void;
@@ -107,6 +120,7 @@ interface AdminViewProps {
   onResetToDefaults: () => void;
   onToggleLate?: (id: string) => void;
   onToggleEmployeeStatus?: (id: string, newStatus: 'active' | 'suspended') => void;
+  onToggleAttendanceEditLock?: (id: string, unlocked?: boolean) => void;
   managers?: AssignedManager[];
   onAssignManager?: (email: string, name?: string) => void;
   onRemoveManager?: (managerId: string) => void;
@@ -139,12 +153,15 @@ export default function AdminView({
   onResetToDefaults,
   onToggleLate,
   onToggleEmployeeStatus,
+  onToggleAttendanceEditLock,
   onAssignManager,
   onRemoveManager,
   onAddBoss,
   onRemoveBoss,
 }: AdminViewProps) {
-  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers' | 'bosses'>('employees');
+  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers' | 'bosses' | 'reports'>('employees');
+  const [reportInitMode, setReportInitMode] = useState<'all' | 'single'>('all');
+  const [reportInitEmployeeId, setReportInitEmployeeId] = useState<string | undefined>(undefined);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [targetCommsEmployeeId, setTargetCommsEmployeeId] = useState<string | undefined>(undefined);
 
@@ -209,6 +226,7 @@ export default function AdminView({
 
   // Add Employee Form State
   const [newEmpName, setNewEmpName] = useState('');
+  const [newEmpDesignation, setNewEmpDesignation] = useState('');
   const [newEmpEmail, setNewEmpEmail] = useState('');
   const [newEmpPassword, setNewEmpPassword] = useState('password123');
   const [newEmpRate, setNewEmpRate] = useState('20');
@@ -222,6 +240,7 @@ export default function AdminView({
 
   // Pending State
   const [pendingEmpType, setPendingEmpType] = useState<'part-time' | 'full-time'>('part-time');
+  const [pendingEmpDesignation, setPendingEmpDesignation] = useState('');
   const [pendingEmpFixedSalary, setPendingEmpFixedSalary] = useState('1500');
   const [selectedPendingId, setSelectedPendingId] = useState<string>('');
   const [showApproveForm, setShowApproveForm] = useState(false);
@@ -234,6 +253,7 @@ export default function AdminView({
 
   // Override States
   const [overrideEmpType, setOverrideEmpType] = useState<'part-time' | 'full-time'>('part-time');
+  const [overrideDesignation, setOverrideDesignation] = useState('');
   const [overrideFixedSalary, setOverrideFixedSalary] = useState('1500');
   const [overrideRate, setOverrideRate] = useState('');
   const [overrideBonus, setOverrideBonus] = useState('');
@@ -257,6 +277,10 @@ export default function AdminView({
 
   useEffect(() => {
     if (focusedEmployee) {
+      setOverrideDesignation(
+        focusedEmployee.designation ||
+          (focusedEmployee.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
+      );
       setOverrideRate(focusedEmployee.hourlyRate.toString());
       setOverrideBonus(focusedEmployee.nightBonus.toString());
       setOverrideDaysOff(focusedEmployee.daysOff || ['Saturday', 'Sunday']);
@@ -426,11 +450,20 @@ export default function AdminView({
   // Total valid shifts logged in the selected month (deleted employees are completely excluded!)
   const totalShiftsLogged = runningShiftsCount + suspendedShiftsCount;
 
-  const todayStr = new Date().toISOString().split('T')[0];
-  const employeesWorkingToday = runningEmployees.filter((emp) =>
-    validAttendances.some(
-      (att) => att.employeeId === emp.id && (att.date === todayStr || att.date === '2026-07-12')
-    )
+  const todayStr = getLocalTodayDateStr();
+  const employeesWorkingToday = useMemo(
+    () =>
+      runningEmployees.filter((emp) =>
+        isEmployeeWorkingOnDate(emp, validAttendances, todayStr)
+      ),
+    [runningEmployees, validAttendances, todayStr]
+  );
+  const liveCheckedInEmployeesToday = useMemo(
+    () =>
+      runningEmployees.filter(
+        (emp) => emp.activeCheckIn && emp.activeCheckIn.date === todayStr
+      ),
+    [runningEmployees, todayStr]
   );
   const workingTodayCount = employeesWorkingToday.length;
 
@@ -504,8 +537,70 @@ export default function AdminView({
   const latestAdvanceEmp = latestAdvance ? employees.find((e) => e.id === latestAdvance.employeeId) : null;
   const oldestPendingAdvance = [...pendingAdvances].sort((a, b) => getAdvanceTimestamp(a) - getAdvanceTimestamp(b))[0];
 
-  const autoAbsences = detectAutoAbsences(employees, attendances, '2026-07-12');
+  // Automatic Absence Tracker interactive filter states
+  const [absenceWindowMode, setAbsenceWindowMode] = useState<'7d' | '14d' | '30d' | 'month'>('14d');
+  const [absenceEmpFilter, setAbsenceEmpFilter] = useState<string>('all');
+  const [absenceTypeFilter, setAbsenceTypeFilter] = useState<'all' | 'detected' | 'confirmed' | 'today'>('all');
+  const [absenceRespectJoinDate, setAbsenceRespectJoinDate] = useState<boolean>(false);
+  const [absenceIncludeToday, setAbsenceIncludeToday] = useState<boolean>(true);
+  const [absenceTrackerFeedback, setAbsenceTrackerFeedback] = useState<string>('');
+
+  const triggerAbsenceFeedback = (msg: string) => {
+    setAbsenceTrackerFeedback(msg);
+    setTimeout(() => setAbsenceTrackerFeedback(''), 4000);
+  };
+
+  const autoAbsences = useMemo(
+    () =>
+      detectAutoAbsences(employees, validAttendances, todayStr, {
+        lookbackDays:
+          absenceWindowMode === '7d' ? 7 : absenceWindowMode === '30d' ? 30 : 14,
+        monthFilter: absenceWindowMode === 'month' ? selectedMonth : undefined,
+        respectJoinDate: absenceRespectJoinDate,
+        includeToday: absenceIncludeToday,
+      }),
+    [
+      employees,
+      validAttendances,
+      todayStr,
+      absenceWindowMode,
+      selectedMonth,
+      absenceRespectJoinDate,
+      absenceIncludeToday,
+    ]
+  );
   const autoAbsencesCount = autoAbsences.length;
+
+  // All confirmed unauthorized absences across active running employees
+  const confirmedUnauthorizedList = useMemo(() => {
+    const list: {
+      employeeId: string;
+      employeeName: string;
+      designation: string;
+      employeeType: 'part-time' | 'full-time';
+      dutyStartTime: string;
+      dutyEndTime: string;
+      date: string;
+      dayOfWeek: string;
+    }[] = [];
+    runningEmployees.forEach((emp) => {
+      (emp.unauthorizedAbsences || []).forEach((dateStr) => {
+        list.push({
+          employeeId: emp.id,
+          employeeName: emp.name,
+          designation:
+            emp.designation ||
+            (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
+          employeeType: emp.employeeType || 'part-time',
+          dutyStartTime: emp.dutyStartTime || '09:00',
+          dutyEndTime: emp.dutyEndTime || '18:00',
+          date: dateStr,
+          dayOfWeek: getDayName(dateStr),
+        });
+      });
+    });
+    return list.sort((a, b) => b.date.localeCompare(a.date));
+  }, [runningEmployees]);
 
   const handleAddEmployeeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -523,9 +618,11 @@ export default function AdminView({
         newEmpEmail.trim() || undefined,
         newEmpPassword.trim() || undefined,
         newEmpDutyStartTime,
-        newEmpDutyEndTime
+        newEmpDutyEndTime,
+        newEmpDesignation.trim() || (newEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
       );
       setNewEmpName('');
+      setNewEmpDesignation('');
       setNewEmpEmail('');
       setNewEmpPassword('password123');
       setNewEmpRate('20');
@@ -554,7 +651,8 @@ export default function AdminView({
         overrideEmpType,
         overrideEmpType === 'full-time' ? fixedSalary : 0,
         overrideDutyStartTime,
-        overrideDutyEndTime
+        overrideDutyEndTime,
+        overrideDesignation.trim() || (overrideEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
       );
       if (promotionMessage.trim()) {
         onSendWarning(focusedEmployee.id, promotionMessage.trim());
@@ -578,8 +676,10 @@ export default function AdminView({
         pendingEmpType,
         pendingEmpType === 'full-time' ? fixedSalary : 0,
         pendingEmpDutyStartTime,
-        pendingEmpDutyEndTime
+        pendingEmpDutyEndTime,
+        pendingEmpDesignation.trim() || (pendingEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
       );
+      setPendingEmpDesignation('');
       setPendingEmpRate('20');
       setPendingEmpBonus('50');
       setPendingEmpDaysOff(['Saturday', 'Sunday']);
@@ -671,7 +771,7 @@ export default function AdminView({
 
       {/* Top Header / Corner Month Selector */}
       <div
-        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print"
         id="payroll-month-selector"
       >
         <div>
@@ -681,12 +781,42 @@ export default function AdminView({
           <p className="text-xs text-slate-500 font-medium mt-0.5">
             {isBossView
               ? 'Auditing company payroll liability, attendance metrics, and advance disbursements'
-              : 'Audit shifts, track employee wages, manage approvals, and disburse advances'}
+              : 'Audit shifts, track employee wages, manage approvals, and print or download graphical reports'}
           </p>
         </div>
 
-        {/* Current Month Selector in Top Corner */}
-        <div className="relative self-end sm:self-auto" ref={monthPickerRef}>
+        {/* Report Actions + Current Month Selector in Top Corner*/ }
+        <div className="flex flex-wrap items-center gap-2.5 self-end lg:self-auto">
+          <button
+            type="button"
+            id="open-all-reports-btn"
+            onClick={() => {
+              setReportInitMode('all');
+              setActiveSubTab('reports');
+            }}
+            className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-2xs text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
+            title="Print or download complete report for all things"
+          >
+            <Printer className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Print / Download All Reports</span>
+          </button>
+
+          <button
+            type="button"
+            id="open-single-employee-report-btn"
+            onClick={() => {
+              setReportInitMode('single');
+              setReportInitEmployeeId(focusedEmployee?.id || activeEmployees[0]?.id);
+              setActiveSubTab('reports');
+            }}
+            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl shadow-2xs text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
+            title="View, print, or download single employee report with graphical chart"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Single Employee Chart Report</span>
+          </button>
+
+          <div className="relative" ref={monthPickerRef}>
           <button
             type="button"
             id="payroll-month-selector-btn"
@@ -816,11 +946,12 @@ export default function AdminView({
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
 
       {/* Office Overview KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6" id="admin-kpis">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 no-print" id="admin-kpis">
         {/* KPI 1: Net Payroll */}
         <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-md border border-slate-950 relative overflow-hidden">
           <div className="absolute right-0 bottom-0 translate-x-4 translate-y-4 opacity-10">
@@ -850,9 +981,17 @@ export default function AdminView({
           <div className="absolute right-0 bottom-0 translate-x-2 translate-y-2 opacity-5">
             <Users className="w-24 h-24 text-slate-800" />
           </div>
-          <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-            Currently Working Today
-          </span>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
+              Currently Working Today
+            </span>
+            {liveCheckedInEmployeesToday.length > 0 && (
+              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                {liveCheckedInEmployeesToday.length} Live Checked-In
+              </span>
+            )}
+          </div>
           <div className="flex items-baseline gap-1 mt-2">
             <span className="text-3xl font-extrabold text-slate-900" id="total-employees-count">
               {workingTodayCount}
@@ -861,10 +1000,16 @@ export default function AdminView({
               / {runningEmployees.length} running
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-2 truncate">
+          <p className="text-xs text-slate-500 mt-2 truncate" title={employeesWorkingToday.map((e) => e.activeCheckIn?.date === todayStr ? `${e.name} (Checked In ${e.activeCheckIn.clockIn})` : `${e.name} (Shift Logged)`).join(', ')}>
             {workingTodayCount > 0
-              ? `Staff clocked in: ${employeesWorkingToday.map((e) => e.name).join(', ')}`
-              : 'No shifts logged for today'}
+              ? `Working today: ${employeesWorkingToday
+                  .map((e) =>
+                    e.activeCheckIn?.date === todayStr
+                      ? `${e.name} (In ${format24hTo12h(e.activeCheckIn.clockIn)})`
+                      : e.name
+                  )
+                  .join(', ')}`
+              : 'No staff checked in or logged for today'}
           </p>
         </div>
 
@@ -957,7 +1102,7 @@ export default function AdminView({
       )}*/}
 
       {/* Primary Tab Bar */}
-      <div className="flex border-b border-slate-200 overflow-x-auto" id="admin-tab-bar">
+      <div className="flex border-b border-slate-200 overflow-x-auto no-print" id="admin-tab-bar">
         <button
           type="button"
           id="tab-employees-list"
@@ -1047,6 +1192,20 @@ export default function AdminView({
               {unreadMessagesCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          id="tab-reports-center"
+          onClick={() => setActiveSubTab('reports')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'reports'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4 text-emerald-600" />
+          <span>Reports & Graphical Charts</span>
         </button>
 
         {/* Executive Delegation: Manage Operations Managers (Boss Only) */}
@@ -1143,6 +1302,18 @@ export default function AdminView({
                           />
                         </div>
                         <div className="sm:col-span-2">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Designation (Set by Manager)</label>
+                          <input
+                            type="text"
+                            id="new-employee-designation-input"
+                            placeholder="e.g. Senior Accountant, Office Assistant"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpDesignation}
+                            onChange={(e) => setNewEmpDesignation(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
                           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Work Email (Login ID)</label>
                           <input
                             type="email"
@@ -1184,42 +1355,44 @@ export default function AdminView({
                           </select>
                         </div>
                         {newEmpType === 'full-time' && (
-                          <>
-                            <div className="sm:col-span-2">
-                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Fixed Monthly Salary ($)</label>
-                              <input
-                                type="number"
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
-                                value={newEmpFixedSalary}
-                                onChange={(e) => setNewEmpFixedSalary(e.target.value)}
-                                min="0"
-                                step="1"
-                                required
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Duty Start Time</label>
-                              <input
-                                type="time"
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
-                                value={newEmpDutyStartTime}
-                                onChange={(e) => setNewEmpDutyStartTime(e.target.value)}
-                                required
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Duty End Time</label>
-                              <input
-                                type="time"
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
-                                value={newEmpDutyEndTime}
-                                onChange={(e) => setNewEmpDutyEndTime(e.target.value)}
-                                required
-                              />
-                            </div>
-                          </>
+                          <div className="sm:col-span-2">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Fixed Monthly Salary ($)</label>
+                            <input
+                              type="number"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                              value={newEmpFixedSalary}
+                              onChange={(e) => setNewEmpFixedSalary(e.target.value)}
+                              min="0"
+                              step="1"
+                              required
+                            />
+                          </div>
                         )}
-                        <div className={newEmpType === 'full-time' ? 'sm:col-span-1' : 'sm:col-span-2'}>
+                        <div className={newEmpType === 'full-time' ? 'sm:col-span-2' : 'sm:col-span-1'}>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                            {newEmpType === 'full-time' ? 'Duty Start Time' : 'Fixed Start Time (For OT Only)'}
+                          </label>
+                          <input
+                            type="time"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpDutyStartTime}
+                            onChange={(e) => setNewEmpDutyStartTime(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className={newEmpType === 'full-time' ? 'sm:col-span-2' : 'sm:col-span-1'}>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                            {newEmpType === 'full-time' ? 'Duty End Time' : 'Fixed End Time (For OT Only)'}
+                          </label>
+                          <input
+                            type="time"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={newEmpDutyEndTime}
+                            onChange={(e) => setNewEmpDutyEndTime(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
                           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
                             {newEmpType === 'full-time' ? 'Overtime Rate ($/hr)' : 'Hourly Rate ($/hr)'}
                           </label>
@@ -1235,7 +1408,7 @@ export default function AdminView({
                             required
                           />
                         </div>
-                        <div className={newEmpType === 'full-time' ? 'sm:col-span-1' : 'sm:col-span-2'}>
+                        <div className="sm:col-span-2">
                           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Night Bonus ($/shift)</label>
                           <input
                             type="number"
@@ -1359,6 +1532,9 @@ export default function AdminView({
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900">{emp.name}</span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              {emp.designation || (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}
+                            </span>
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
                                 isSuspended
@@ -1380,6 +1556,42 @@ export default function AdminView({
                                 {emp.unauthorizedAbsences.length} Absence(s)
                               </span>
                             )}
+                            {emp.activeCheckIn && emp.activeCheckIn.date === todayStr && (
+                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold rounded-full inline-flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
+                                Checked In ({format24hTo12h(emp.activeCheckIn.clockIn)})
+                              </span>
+                            )}
+                            {!isBossView && onToggleAttendanceEditLock && (
+                              <button
+                                type="button"
+                                id={`dir-toggle-att-lock-${emp.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleAttendanceEditLock(emp.id, !emp.attendanceEditUnlocked);
+                                }}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 transition cursor-pointer ${
+                                  emp.attendanceEditUnlocked
+                                    ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                                }`}
+                                title={
+                                  emp.attendanceEditUnlocked
+                                    ? 'Unlocked by Manager: Employee can edit 2+ days previous attendance. Click to Lock back to 2-day window.'
+                                    : 'Locked (Default): Employee can only edit up to 2 days previous attendance. Click to Unlock for special cases.'
+                                }
+                              >
+                                {emp.attendanceEditUnlocked ? (
+                                  <>
+                                    <Unlock className="w-2.5 h-2.5" /> Edit Unlocked (2+d)
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="w-2.5 h-2.5" /> Edit Locked (2d)
+                                  </>
+                                )}
+                              </button>
+                            )}
                           </div>
                           
                           <div className="text-[11px] text-slate-400 font-medium">
@@ -1400,15 +1612,20 @@ export default function AdminView({
                                 </span>
                               </>
                             ) : (
-                              <span className="flex items-center gap-1">
-                                <DollarSign className="w-3.5 h-3.5 text-slate-400" /> Rate: ${emp.hourlyRate}/hr
-                              </span>
+                              <>
+                                <span className="flex items-center gap-1">
+                                  <DollarSign className="w-3.5 h-3.5 text-slate-400" /> Rate: ${emp.hourlyRate}/hr
+                                </span>
+                                <span className="flex items-center gap-1 text-indigo-600 bg-indigo-50/70 border border-indigo-100 px-2 py-0.5 rounded-md text-[11px] font-semibold">
+                                  <Clock className="w-3 h-3 text-indigo-500" /> OT Window: {emp.dutyStartTime || '09:00'} - {emp.dutyEndTime || '18:00'}
+                                </span>
+                              </>
                             )}
                             <span className="flex items-center gap-1">
                               <Percent className="w-3.5 h-3.5 text-slate-400" /> Night Bonus: ${emp.nightBonus}
                             </span>
                             <span className="flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5 text-slate-400" /> Hours: {summary.totalHours} hrs {emp.employeeType === 'full-time' && summary.overtimeHours > 0 && `(OT: +${summary.overtimeHours} hrs)`}
+                              <Clock className="w-3.5 h-3.5 text-slate-400" /> Hours: {summary.totalHours} hrs {summary.overtimeHours > 0 && `(OT: +${summary.overtimeHours} hrs)`}
                             </span>
                           </div>
                         </div>
@@ -1456,7 +1673,12 @@ export default function AdminView({
                         </span>
                       </div>
                       <h3 className="font-extrabold text-slate-900 text-xl mt-0.5">{focusedEmployee.name}</h3>
-                      <p className="text-xs text-slate-400">Account Created: {focusedEmployee.createdAt}</p>
+                      <div className="flex items-center gap-2 mt-1 flex-wrap">
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          {focusedEmployee.designation || (focusedEmployee.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}
+                        </span>
+                        <span className="text-xs text-slate-400">Account Created: {focusedEmployee.createdAt}</span>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1587,8 +1809,26 @@ export default function AdminView({
                           </>
                         ) : (
                           <>
+                            <div className="flex justify-between items-center">
+                              <span className="text-slate-500">Fixed time (for OT calculation):</span>
+                              <span className="font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 text-[11px]">
+                                {focusedEmployee.dutyStartTime || '09:00'} – {focusedEmployee.dutyEndTime || '18:00'}
+                              </span>
+                            </div>
                             <div className="flex justify-between">
                               <span className="text-slate-500">Regular hours worked:</span>
+                              <span className="font-semibold text-slate-800">
+                                {Math.round(Math.max(0, focusedSalary.totalHours - focusedSalary.overtimeHours) * 100) / 100} hours (${Math.round(Math.max(0, focusedSalary.totalHours - focusedSalary.overtimeHours) * focusedEmployee.hourlyRate * 100) / 100})
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Overtime hours:</span>
+                              <span className="font-semibold text-emerald-700">
+                                {focusedSalary.overtimeHours} hrs (${focusedSalary.overtimePay})
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Total hours worked:</span>
                               <span className="font-semibold text-slate-800">
                                 {focusedSalary.totalHours} hours (${Math.round(focusedSalary.totalHours * focusedEmployee.hourlyRate * 100) / 100})
                               </span>
@@ -1640,19 +1880,95 @@ export default function AdminView({
                     );
                   })()}
 
-                  {!isBossView && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     <button
                       type="button"
+                      id={`btn-employee-report-${focusedEmployee.id}`}
                       onClick={() => {
-                        setTargetCommsEmployeeId(focusedEmployee.id);
-                        setActiveSubTab('communications');
-                        onMarkMessagesRead?.('manager', focusedEmployee.id);
+                        setReportInitMode('single');
+                        setReportInitEmployeeId(focusedEmployee.id);
+                        setActiveSubTab('reports');
                       }}
-                      className="w-full mt-2 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                      className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
                     >
-                      <Mail className="w-3.5 h-3.5" /> Message {focusedEmployee.name} Directly
+                      <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Report & Graphical Chart</span>
                     </button>
-                  )}
+
+                    {!isBossView && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTargetCommsEmployeeId(focusedEmployee.id);
+                          setActiveSubTab('communications');
+                          onMarkMessagesRead?.('manager', focusedEmployee.id);
+                        }}
+                        className="w-full py-2 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Message {focusedEmployee.name.split(' ')[0]}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Manager Lock / Unlock for Editing 2+ Days Previous Attendance */}
+                  <div
+                    id={`attendance-edit-lock-panel-${focusedEmployee.id}`}
+                    className={`p-3.5 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      focusedEmployee.attendanceEditUnlocked
+                        ? 'bg-emerald-50/80 border-emerald-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        {focusedEmployee.attendanceEditUnlocked ? (
+                          <Unlock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                        )}
+                        <span className="text-xs font-extrabold text-slate-900">
+                          {focusedEmployee.attendanceEditUnlocked
+                            ? 'Attendance Edit: UNLOCKED (Special Case Active)'
+                            : 'Attendance Edit: LOCKED (Standard 2-Day Window)'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium leading-snug">
+                        {focusedEmployee.attendanceEditUnlocked
+                          ? `${focusedEmployee.name} can currently edit or delete 2 or more days previous attendance. Lock again after special edits are finished.`
+                          : `When locked, ${focusedEmployee.name} can only edit/delete up to 2 days previous attendance. Unlock in special cases to allow editing older records.`}
+                      </p>
+                    </div>
+                    {!isBossView && onToggleAttendanceEditLock && (
+                      <button
+                        type="button"
+                        id={`toggle-attendance-edit-lock-${focusedEmployee.id}`}
+                        onClick={() =>
+                          onToggleAttendanceEditLock(
+                            focusedEmployee.id,
+                            !focusedEmployee.attendanceEditUnlocked
+                          )
+                        }
+                        className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-2xs ${
+                          focusedEmployee.attendanceEditUnlocked
+                            ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
+                      >
+                        {focusedEmployee.attendanceEditUnlocked ? (
+                          <>
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>Lock to 2 Days</span>
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="w-3.5 h-3.5" />
+                            <span>Unlock (&gt;2 Days Edit)</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Rates Override Panel */}
@@ -1662,6 +1978,19 @@ export default function AdminView({
                   
                   <form onSubmit={handleOverrideRatesSubmit} className="space-y-4" id="override-rates-form">
                     <div className="grid grid-cols-2 gap-4">
+                      <div className="col-span-2">
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">Designation (Set by Manager)</label>
+                        <input
+                          type="text"
+                          id="admin-override-designation-input"
+                          disabled={isBossView}
+                          placeholder="e.g. Senior Accountant, Shift Lead, Office Assistant"
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                          value={overrideDesignation}
+                          onChange={(e) => setOverrideDesignation(e.target.value)}
+                          required
+                        />
+                      </div>
                       <div className="col-span-2">
                         <label className="text-xs font-semibold text-slate-500 block mb-1">Employee Type</label>
                         <select
@@ -1683,43 +2012,52 @@ export default function AdminView({
                         </select>
                       </div>
                       {overrideEmpType === 'full-time' && (
-                        <>
-                          <div className="col-span-2">
-                            <label className="text-xs font-semibold text-slate-500 block mb-1">Fixed Monthly Salary ($)</label>
-                            <input
-                              type="number"
-                              disabled={isBossView}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
-                              value={overrideFixedSalary}
-                              onChange={(e) => setOverrideFixedSalary(e.target.value)}
-                              min="0"
-                              step="1"
-                              required
-                            />
-                          </div>
-                          <div>
-                            <label className="text-xs font-semibold text-slate-500 block mb-1">Duty Start Time</label>
-                            <input
-                              type="time"
-                              disabled={isBossView}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
-                              value={overrideDutyStartTime}
-                              onChange={(e) => setOverrideDutyStartTime(e.target.value)}
-                              required
-                            />
-                          </div>
-                          <div>
-                            <label className="text-xs font-semibold text-slate-500 block mb-1">Duty End Time</label>
-                            <input
-                              type="time"
-                              disabled={isBossView}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
-                              value={overrideDutyEndTime}
-                              onChange={(e) => setOverrideDutyEndTime(e.target.value)}
-                              required
-                            />
-                          </div>
-                        </>
+                        <div className="col-span-2">
+                          <label className="text-xs font-semibold text-slate-500 block mb-1">Fixed Monthly Salary ($)</label>
+                          <input
+                            type="number"
+                            disabled={isBossView}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                            value={overrideFixedSalary}
+                            onChange={(e) => setOverrideFixedSalary(e.target.value)}
+                            min="0"
+                            step="1"
+                            required
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">
+                          {overrideEmpType === 'full-time' ? 'Duty Start Time' : 'Fixed Start Time (For OT Only)'}
+                        </label>
+                        <input
+                          type="time"
+                          disabled={isBossView}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                          value={overrideDutyStartTime}
+                          onChange={(e) => setOverrideDutyStartTime(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-slate-500 block mb-1">
+                          {overrideEmpType === 'full-time' ? 'Duty End Time' : 'Fixed End Time (For OT Only)'}
+                        </label>
+                        <input
+                          type="time"
+                          disabled={isBossView}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                          value={overrideDutyEndTime}
+                          onChange={(e) => setOverrideDutyEndTime(e.target.value)}
+                          required
+                        />
+                      </div>
+                      {overrideEmpType === 'part-time' && (
+                        <div className="col-span-2">
+                          <p className="text-[11px] text-indigo-700 bg-indigo-50/70 border border-indigo-100 px-3 py-1.5 rounded-lg font-medium">
+                            For Part-Time employees, this fixed attendance time is used <strong>only for calculating overtime</strong>.
+                          </p>
+                        </div>
                       )}
                       <div>
                         <label className="text-xs font-semibold text-slate-500 block mb-1">
@@ -1950,8 +2288,9 @@ export default function AdminView({
                         ) : (
                           <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
                             {focusedEmpShifts.map((att) => {
+                          const shiftMetrics = calculateFullTimeShiftMetrics(att, focusedEmployee);
                           const ftMetrics = focusedEmployee.employeeType === 'full-time'
-                            ? calculateFullTimeShiftMetrics(att, focusedEmployee)
+                            ? shiftMetrics
                             : null;
                           return (
                             <div key={att.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center">
@@ -1965,13 +2304,21 @@ export default function AdminView({
                                   }`}>
                                     {att.shiftType} Shift
                                   </span>
-                                  {ftMetrics && ftMetrics.totalAdditionalPay > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                      +${ftMetrics.totalAdditionalPay} (
-                                      {ftMetrics.overtimeHours > 0 ? `${ftMetrics.overtimeHours}h OT` : ''}
-                                      {ftMetrics.overtimeHours > 0 && ftMetrics.nightBonusApplied ? ' + ' : ''}
-                                      {ftMetrics.nightBonusApplied ? `$${ftMetrics.nightBonusPay} Night` : ''})
-                                    </span>
+                                  {ftMetrics ? (
+                                    ftMetrics.totalAdditionalPay > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                        +${ftMetrics.totalAdditionalPay} (
+                                        {ftMetrics.overtimeHours > 0 ? `${ftMetrics.overtimeHours}h OT` : ''}
+                                        {ftMetrics.overtimeHours > 0 && ftMetrics.nightBonusApplied ? ' + ' : ''}
+                                        {ftMetrics.nightBonusApplied ? `$${ftMetrics.nightBonusPay} Night` : ''})
+                                      </span>
+                                    )
+                                  ) : (
+                                    shiftMetrics.overtimeHours > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                        +{shiftMetrics.overtimeHours}h OT (${shiftMetrics.overtimePay})
+                                      </span>
+                                    )
                                   )}
                                   {ftMetrics && (
                                     ftMetrics.unworkedHours === 0 ? (
@@ -2072,6 +2419,7 @@ export default function AdminView({
                               onClick={() => {
                                 setSelectedPendingId(pendingEmp.id);
                                 setShowApproveForm(!isConfiguring);
+                                setPendingEmpDesignation(pendingEmp.designation || '');
                                 setPendingEmpType(pendingEmp.employeeType || 'part-time');
                                 setPendingEmpFixedSalary((pendingEmp.fixedSalary || 1500).toString());
                                 setPendingEmpRate(pendingEmp.hourlyRate ? pendingEmp.hourlyRate.toString() : '20');
@@ -2135,8 +2483,19 @@ export default function AdminView({
                           onSubmit={(e) => handleApproveEmployeeSubmit(e, pendingEmp.id)}
                           className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-4 mt-2"
                         >
-                          {/* 1. Employment Type Selector */}
+                          {/* 1. Designation & Employment Type Selector */}
                           <div>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                              Designation (Set by Manager)
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. Junior Associate, Support Specialist, Office Assistant"
+                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none mb-3"
+                              value={pendingEmpDesignation}
+                              onChange={(e) => setPendingEmpDesignation(e.target.value)}
+                              required
+                            />
                             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
                               Employment Classification
                             </label>
@@ -2254,34 +2613,62 @@ export default function AdminView({
                               </div>
                             </div>
                           ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                              <div>
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                                  Hourly Pay Rate ($/hr)
-                                </label>
-                                <input
-                                  type="number"
-                                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
-                                  value={pendingEmpRate}
-                                  onChange={(e) => setPendingEmpRate(e.target.value)}
-                                  min="0"
-                                  step="0.01"
-                                  required
-                                />
+                            <div className="space-y-3 pt-1">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Fixed Attendance Start (For OT Only)
+                                  </label>
+                                  <input
+                                    type="time"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpDutyStartTime}
+                                    onChange={(e) => setPendingEmpDutyStartTime(e.target.value)}
+                                    required
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Fixed Attendance End (For OT Only)
+                                  </label>
+                                  <input
+                                    type="time"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpDutyEndTime}
+                                    onChange={(e) => setPendingEmpDutyEndTime(e.target.value)}
+                                    required
+                                  />
+                                </div>
                               </div>
-                              <div>
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                                  Night Bonus ($/shift)
-                                </label>
-                                <input
-                                  type="number"
-                                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
-                                  value={pendingEmpBonus}
-                                  onChange={(e) => setPendingEmpBonus(e.target.value)}
-                                  min="0"
-                                  step="1"
-                                  required
-                                />
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Hourly Pay Rate ($/hr)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpRate}
+                                    onChange={(e) => setPendingEmpRate(e.target.value)}
+                                    min="0"
+                                    step="0.01"
+                                    required
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                    Night Bonus ($/shift)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={pendingEmpBonus}
+                                    onChange={(e) => setPendingEmpBonus(e.target.value)}
+                                    min="0"
+                                    step="1"
+                                    required
+                                  />
+                                </div>
                               </div>
                             </div>
                           )}
@@ -2491,56 +2878,552 @@ export default function AdminView({
       )}
 
       {/* Tab 4: Auto-Absence Tracker */}
-      {activeSubTab === 'absences' && (
-        <div className="space-y-6" id="absences-tab-content">
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <div className="mb-6">
-              <h3 className="font-bold text-slate-900 text-lg">Automatic Absence Tracker</h3>
-              <p className="text-sm text-slate-500">Flags missing shifts on scheduled workdays.</p>
+      {activeSubTab === 'absences' && (() => {
+        const todayDayName = getDayName(todayStr);
+        const scheduledTodayStaff = runningEmployees.filter(
+          (emp) => !(emp.daysOff || []).includes(todayDayName)
+        );
+        const presentTodayStaff = scheduledTodayStaff.filter((emp) =>
+          isEmployeeWorkingOnDate(emp, validAttendances, todayStr)
+        );
+        const absentTodayStaff = scheduledTodayStaff.filter(
+          (emp) => !isEmployeeWorkingOnDate(emp, validAttendances, todayStr)
+        );
+        const dayOffTodayStaff = runningEmployees.filter((emp) =>
+          (emp.daysOff || []).includes(todayDayName)
+        );
+
+        const filteredAutoAbsences = autoAbsences.filter((a) => {
+          if (absenceEmpFilter !== 'all' && a.employeeId !== absenceEmpFilter) return false;
+          if (absenceTypeFilter === 'today' && !a.isToday) return false;
+          return true;
+        });
+
+        const filteredConfirmedAbsences = confirmedUnauthorizedList.filter((c) => {
+          if (absenceEmpFilter !== 'all' && c.employeeId !== absenceEmpFilter) return false;
+          if (absenceTypeFilter === 'today' && c.date !== todayStr) return false;
+          return true;
+        });
+
+        const totalMissedDutyHours = filteredAutoAbsences.reduce(
+          (sum, a) => sum + (a.missedDutyHours || 0),
+          0
+        );
+
+        return (
+          <div className="space-y-6" id="absences-tab-content">
+            {/* Top Summary KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Auto-Detected Missing Shifts
+                  </span>
+                  <AlertTriangle className="w-4 h-4 text-amber-500" />
+                </div>
+                <div className="flex items-baseline gap-2 mt-2">
+                  <span className="text-3xl font-black text-amber-700 font-mono">
+                    {filteredAutoAbsences.length}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-500">unlogged workdays</span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">
+                  {totalMissedDutyHours} hrs scheduled duty unworked in scan window
+                </p>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Confirmed Unauthorized
+                  </span>
+                  <CalendarOff className="w-4 h-4 text-rose-600" />
+                </div>
+                <div className="flex items-baseline gap-2 mt-2">
+                  <span className="text-3xl font-black text-rose-700 font-mono">
+                    {filteredConfirmedAbsences.length}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-500">official records</span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">
+                  Marked on employee profiles & notified via inbox
+                </p>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Today&apos;s Schedule ({todayDayName})
+                  </span>
+                  <UserCheck className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div className="flex items-baseline gap-2 mt-2">
+                  <span className="text-3xl font-black text-emerald-700 font-mono">
+                    {presentTodayStaff.length}/{scheduledTodayStaff.length}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-500">working today</span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">
+                  {absentTodayStaff.length} not checked in • {dayOffTodayStaff.length} on scheduled day off
+                </p>
+              </div>
+
+              <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-950 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Live Check-In Status
+                  </span>
+                  <Clock className="w-4 h-4 text-indigo-400" />
+                </div>
+                <div className="flex items-baseline gap-2 mt-2">
+                  <span className="text-3xl font-black text-white font-mono">
+                    {liveCheckedInEmployeesToday.length}
+                  </span>
+                  <span className="text-xs font-semibold text-emerald-400">currently clocked in</span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5 truncate">
+                  {liveCheckedInEmployeesToday.length > 0
+                    ? liveCheckedInEmployeesToday
+                        .map((e) => `${e.name} (${format24hTo12h(e.activeCheckIn?.clockIn || '')})`)
+                        .join(', ')
+                    : 'Check-In button automatically updates live presence'}
+                </p>
+              </div>
             </div>
-            {autoAbsences.length === 0 ? (
-              <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
-                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
-                <p className="text-slate-700 font-semibold text-sm">Perfect Attendance</p>
-                <p className="text-slate-400 text-xs mt-1">No automatic absences detected.</p>
+
+            {/* Main Automatic Absence Control Center */}
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-extrabold text-slate-900 text-lg">
+                      Automatic Absence Tracker & Schedule Audit
+                    </h3>
+                    <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-xs font-bold">
+                      Real-Time Schedule Engine
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-500 mt-1">
+                    Automatically cross-checks every active employee&apos;s customized days off, fixed attendance hours, live Check-In state, and shift logs up to <strong>{todayStr}</strong>.
+                  </p>
+                </div>
+
+                {/* Bulk Action Button for Manager */}
+                {!isBossView && filteredAutoAbsences.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      id="bulk-log-absences-button"
+                      onClick={() => {
+                        filteredAutoAbsences.forEach((alert) => {
+                          onAddUnauthorizedAbsence(alert.employeeId, alert.date);
+                        });
+                        triggerAbsenceFeedback(
+                          `Confirmed and logged ${filteredAutoAbsences.length} unauthorized absence(s) and notified staff.`
+                        );
+                      }}
+                      className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CalendarOff className="w-3.5 h-3.5" />
+                      <span>Confirm All ({filteredAutoAbsences.length}) as Unauthorized</span>
+                    </button>
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse" id="auto-absences-table">
-                  <thead>
-                    <tr className="border-b border-slate-100 text-slate-400 text-[10px] font-bold uppercase">
-                      <th className="py-3 px-4">Employee</th>
-                      <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4">Day</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {autoAbsences.map((alert, idx) => (
-                      <tr key={`${alert.employeeId}-${alert.date}-${idx}`} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 font-semibold text-slate-900">{alert.employeeName}</td>
-                        <td className="py-3.5 px-4 font-mono text-slate-700">{alert.date}</td>
-                        <td className="py-3.5 px-4 text-slate-600">{alert.dayOfWeek}</td>
-                        <td className="py-3.5 px-4 text-right">
-                          {!isBossView && (
-                            <button
-                              type="button"
-                              onClick={() => onAddUnauthorizedAbsence(alert.employeeId, alert.date)}
-                              className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg cursor-pointer"
-                            >
-                              Log Unauthorized
-                            </button>
-                          )}
-                        </td>
-                      </tr>
+
+              {/* Filter & Configuration Bar */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
+                {/* Audit Window */}
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                    Audit Lookback Window
+                  </label>
+                  <div className="grid grid-cols-4 gap-1 bg-white p-1 rounded-xl border border-slate-200">
+                    {(
+                      [
+                        { id: '7d', label: '7 Days' },
+                        { id: '14d', label: '14 Days' },
+                        { id: '30d', label: '30 Days' },
+                        { id: 'month', label: 'Month' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAbsenceWindowMode(opt.id)}
+                        className={`py-1.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                          absenceWindowMode === opt.id
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
+
+                {/* Employee Filter */}
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                    Filter by Employee
+                  </label>
+                  <select
+                    value={absenceEmpFilter}
+                    onChange={(e) => setAbsenceEmpFilter(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="all">All Running Staff ({runningEmployees.length})</option>
+                    {runningEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} ({emp.designation || emp.employeeType})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* View Mode Filter */}
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                    Absence Category
+                  </label>
+                  <select
+                    value={absenceTypeFilter}
+                    onChange={(e) =>
+                      setAbsenceTypeFilter(
+                        e.target.value as 'all' | 'detected' | 'confirmed' | 'today'
+                      )
+                    }
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="all">All (Auto-Detected + Confirmed)</option>
+                    <option value="detected">Unlogged Auto-Detected Only ({filteredAutoAbsences.length})</option>
+                    <option value="confirmed">Confirmed Unauthorized Only ({filteredConfirmedAbsences.length})</option>
+                    <option value="today">Today&apos;s Missing Shifts Only ({todayStr})</option>
+                  </select>
+                </div>
+
+                {/* Smart Audit Options */}
+                <div className="md:col-span-3 flex flex-col justify-center gap-1.5">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={absenceIncludeToday}
+                      onChange={(e) => setAbsenceIncludeToday(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Include Today ({todayStr})</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={absenceRespectJoinDate}
+                      onChange={(e) => setAbsenceRespectJoinDate(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Only After Account Join Date</span>
+                  </label>
+                </div>
               </div>
-            )}
+
+              {absenceTrackerFeedback && (
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-900 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{absenceTrackerFeedback}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAbsenceTrackerFeedback('')}
+                    className="text-emerald-700 hover:text-emerald-950 p-1 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Per-Employee Attendance & Absence Compliance Overview */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-indigo-600" />
+                  Staff Schedule & Today&apos;s Live Attendance Status ({todayStr} • {todayDayName})
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {runningEmployees
+                    .filter((emp) => absenceEmpFilter === 'all' || emp.id === absenceEmpFilter)
+                    .map((emp) => {
+                      const isDayOffToday = (emp.daysOff || []).includes(todayDayName);
+                      const isCheckedInNow = Boolean(
+                        emp.activeCheckIn && emp.activeCheckIn.date === todayStr
+                      );
+                      const todayEmpShifts = validAttendances.filter(
+                        (a) => a.employeeId === emp.id && a.date === todayStr
+                      );
+                      const empAutoAbsencesCount = autoAbsences.filter(
+                        (a) => a.employeeId === emp.id
+                      ).length;
+                      const empConfirmedCount = (emp.unauthorizedAbsences || []).length;
+
+                      return (
+                        <div
+                          key={emp.id}
+                          className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between gap-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="font-bold text-slate-900 text-sm block">
+                                {emp.name}
+                              </span>
+                              <span className="text-[11px] text-indigo-700 font-semibold">
+                                {emp.designation ||
+                                  (emp.employeeType === 'full-time'
+                                    ? 'Full-Time Staff'
+                                    : 'Part-Time Staff')}{' '}
+                                • {emp.dutyStartTime || '09:00'}–{emp.dutyEndTime || '18:00'}
+                              </span>
+                            </div>
+                            {isCheckedInNow ? (
+                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
+                                Checked In ({format24hTo12h(emp.activeCheckIn!.clockIn)})
+                              </span>
+                            ) : todayEmpShifts.length > 0 ? (
+                              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-bold">
+                                {todayEmpShifts.length} Shift{todayEmpShifts.length > 1 ? 's' : ''} Today
+                              </span>
+                            ) : isDayOffToday ? (
+                              <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded-full text-[10px] font-bold">
+                                Day Off Today
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 rounded-full text-[10px] font-bold">
+                                Not Checked In Today
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] pt-2 border-t border-slate-200/80">
+                            <span className="text-slate-500">
+                              Days Off:{' '}
+                              <strong className="text-slate-700">
+                                {(emp.daysOff || []).length > 0
+                                  ? emp.daysOff.map((d) => d.slice(0, 3)).join(', ')
+                                  : 'None'}
+                              </strong>
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded text-[10px] font-bold">
+                                {empAutoAbsencesCount} Auto
+                              </span>
+                              <span className="px-2 py-0.5 bg-rose-50 text-rose-800 border border-rose-200 rounded text-[10px] font-bold">
+                                {empConfirmedCount} Logged
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Section 1: Auto-Detected Unlogged Absences Table */}
+              {absenceTypeFilter !== 'confirmed' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      Auto-Detected Missing Shifts ({filteredAutoAbsences.length})
+                    </h4>
+                  </div>
+
+                  {filteredAutoAbsences.length === 0 ? (
+                    <div className="text-center py-10 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+                      <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
+                      <p className="text-slate-700 font-semibold text-sm">
+                        Perfect Attendance in Selected Scan Window
+                      </p>
+                      <p className="text-slate-400 text-xs mt-1">
+                        No unlogged scheduled workdays detected for the active filter criteria.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-left border-collapse" id="auto-absences-table">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-extrabold uppercase tracking-wider">
+                            <th className="py-3 px-4">Employee & Designation</th>
+                            <th className="py-3 px-4">Missing Date</th>
+                            <th className="py-3 px-4">Scheduled Duty</th>
+                            <th className="py-3 px-4">Status</th>
+                            <th className="py-3 px-4 text-right">Manager Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {filteredAutoAbsences.map((alert, idx) => (
+                            <tr
+                              key={`${alert.employeeId}-${alert.date}-${idx}`}
+                              className="hover:bg-slate-50/80 transition"
+                            >
+                              <td className="py-3.5 px-4">
+                                <span className="font-bold text-slate-900 block">
+                                  {alert.employeeName}
+                                </span>
+                                <span className="text-[10px] text-indigo-600 font-semibold">
+                                  {alert.designation} ({alert.employeeType})
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span className="font-mono font-bold text-slate-800 block">
+                                  {alert.date}
+                                </span>
+                                <span className="text-[10px] text-slate-500 font-medium">
+                                  {alert.dayOfWeek} •{' '}
+                                  {alert.isToday
+                                    ? 'Today'
+                                    : `${alert.daysAgo} day${alert.daysAgo === 1 ? '' : 's'} ago`}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span className="font-mono font-semibold text-slate-700 block">
+                                  {alert.dutyStartTime} – {alert.dutyEndTime}
+                                </span>
+                                <span className="text-[10px] text-amber-700 font-bold">
+                                  {alert.missedDutyHours} hrs scheduled
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                {alert.isToday ? (
+                                  <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-full text-[10px] font-bold">
+                                    No Check-In Today Yet
+                                  </span>
+                                ) : (
+                                  <span className="px-2.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-full text-[10px] font-bold">
+                                    Missing Workday Shift
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 text-right">
+                                {!isBossView ? (
+                                  <div className="flex justify-end items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onAddUnauthorizedAbsence(alert.employeeId, alert.date);
+                                        triggerAbsenceFeedback(
+                                          `Logged unauthorized absence for ${alert.employeeName} on ${alert.date}.`
+                                        );
+                                      }}
+                                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg cursor-pointer transition shadow-2xs"
+                                    >
+                                      Log Unauthorized
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onAddUnauthorizedAbsence(alert.employeeId, alert.date);
+                                        onSendWarning(
+                                          alert.employeeId,
+                                          `Official Attendance Warning: No check-in or shift log was recorded on your scheduled workday ${alert.date} (${alert.dayOfWeek}, ${alert.dutyStartTime}–${alert.dutyEndTime}).`
+                                        );
+                                        triggerAbsenceFeedback(
+                                          `Logged absence & sent formal warning notice to ${alert.employeeName}.`
+                                        );
+                                      }}
+                                      className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold rounded-lg cursor-pointer transition"
+                                      title="Log unauthorized absence and send a formal warning notice"
+                                    >
+                                      Log + Warn
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 italic">
+                                    Awaiting Manager Action
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Section 2: Confirmed Unauthorized Absences Ledger (with Forgive / Remove option) */}
+              {absenceTypeFilter !== 'detected' && (
+                <div className="space-y-3 pt-4 border-t border-slate-100">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-rose-900 flex items-center gap-1.5">
+                    <CalendarOff className="w-4 h-4 text-rose-600" />
+                    Confirmed Unauthorized Absences Ledger ({filteredConfirmedAbsences.length})
+                  </h4>
+
+                  {filteredConfirmedAbsences.length === 0 ? (
+                    <div className="p-6 text-center bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-400">
+                      No confirmed unauthorized absences on record for the selected filter.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto border border-rose-200 rounded-xl">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-rose-50/70 border-b border-rose-200 text-rose-900 text-[10px] font-extrabold uppercase tracking-wider">
+                            <th className="py-3 px-4">Employee</th>
+                            <th className="py-3 px-4">Absence Date</th>
+                            <th className="py-3 px-4">Day of Week</th>
+                            <th className="py-3 px-4">Status</th>
+                            <th className="py-3 px-4 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-rose-100 text-xs">
+                          {filteredConfirmedAbsences.map((item, i) => (
+                            <tr key={`${item.employeeId}-${item.date}-${i}`} className="hover:bg-rose-50/30">
+                              <td className="py-3 px-4">
+                                <span className="font-bold text-slate-900 block">
+                                  {item.employeeName}
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                  {item.designation}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 font-mono font-bold text-rose-800">
+                                {item.date}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600">{item.dayOfWeek}</td>
+                              <td className="py-3 px-4">
+                                <span className="px-2.5 py-0.5 bg-rose-100 text-rose-800 border border-rose-200 rounded-full text-[10px] font-bold">
+                                  Confirmed Unauthorized
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                {!isBossView && onRemoveUnauthorizedAbsence ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onRemoveUnauthorizedAbsence(item.employeeId, item.date);
+                                      triggerAbsenceFeedback(
+                                        `Excused and removed unauthorized absence for ${item.employeeName} on ${item.date}.`
+                                      );
+                                    }}
+                                    className="px-3 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold rounded-lg cursor-pointer transition"
+                                  >
+                                    Excuse / Remove
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 italic">Recorded</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Tab 5: Communications */}
       {activeSubTab === 'communications' && (
@@ -2561,7 +3444,26 @@ export default function AdminView({
         </div>
       )}
 
-      {/* Tab 6: Operations Managers Delegation (Boss Only) */}
+      {/* Tab 6: Reports & Graphical Analytics Center */}
+      {activeSubTab === 'reports' && (
+        <div className="space-y-6" id="admin-reports-tab-content">
+          <ReportsCenter
+            employees={employees}
+            attendances={attendances}
+            advances={advances}
+            managers={managers}
+            bosses={bosses}
+            selectedMonth={selectedMonth}
+            availableMonths={availableMonths}
+            onSelectMonth={setSelectedMonth}
+            initialReportMode={reportInitMode}
+            initialEmployeeId={reportInitEmployeeId || focusedEmployee?.id}
+            formatMonthDisplay={formatMonthDisplay}
+          />
+        </div>
+      )}
+
+      {/* Tab 7: Operations Managers Delegation (Boss Only) */}
       {isBossView && activeSubTab === 'managers' && (
         <div className="space-y-6" id="admin-managers-management-tab">
           {/* Header Banner */}

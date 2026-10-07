@@ -27,6 +27,10 @@ import {
   ChevronLeft,
   ChevronRight,
   PauseCircle,
+  LogIn,
+  LogOut,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, EmployeeNotification, AuthUser, DirectMessage, MessageCategory } from '../types';
 import MessagingCenter from './MessagingCenter';
@@ -39,6 +43,18 @@ import {
   playNotificationChime,
   ensureEmployeeNotifications,
   getAdvanceTimestamp,
+  getLocalTodayDateStr,
+  getCurrentTime24h,
+  getMinEditableDateStr,
+  getAttendanceDaysAgo,
+  isAttendanceWithinEditableWindow,
+  canEmployeeEditAttendance,
+  getNextAllowedCheckInTimeForDate,
+  validateSameDayCheckInTime,
+  validateSameDayShiftRange,
+  format24hTo12h,
+  parseTimeToMinutes,
+  formatMinutesTo24h,
 } from '../utils';
 
 interface EmployeeViewProps {
@@ -61,9 +77,11 @@ interface EmployeeViewProps {
   }) => void;
   onMarkMessagesRead?: (readerRole: 'boss' | 'manager' | 'employee', filterId?: string) => void;
   onSelectEmployee: (id: string) => void;
-  onAddAttendance: (employeeId: string, date: string, clockIn: string, clockOut: string) => void;
-  onEditAttendance: (id: string, date: string, clockIn: string, clockOut: string) => void;
-  onDeleteAttendance: (id: string) => void;
+  onAddAttendance: (employeeId: string, date: string, clockIn: string, clockOut: string) => { success: boolean; message: string } | void;
+  onEditAttendance: (id: string, date: string, clockIn: string, clockOut: string) => { success: boolean; message: string } | void;
+  onDeleteAttendance: (id: string) => { success: boolean; message: string } | void;
+  onCheckIn?: (employeeId: string, customClockIn?: string) => { success: boolean; message: string };
+  onCheckOut?: (employeeId: string, customClockOut?: string) => { success: boolean; message: string };
   onAddAdvanceRequest: (employeeId: string, amount: number) => void;
   onClearWarning: (employeeId: string, index: number) => void;
   onRegisterEmployee: (name: string) => void;
@@ -84,6 +102,8 @@ export default function EmployeeView({
   onAddAttendance,
   onEditAttendance,
   onDeleteAttendance,
+  onCheckIn,
+  onCheckOut,
   onAddAdvanceRequest,
   onClearWarning,
   onRegisterEmployee,
@@ -107,15 +127,49 @@ export default function EmployeeView({
   const [showRegisterForm, setShowRegisterForm] = useState(false);
   const [registerName, setRegisterName] = useState('');
 
-  // Form states - Add Attendance
-  const [addDate, setAddDate] = useState(new Date().toISOString().split('T')[0]);
-  const [addClockIn, setAddClockIn] = useState('09:00');
-  const [addClockOut, setAddClockOut] = useState('17:00');
+  // Manager-fixed default attendance time for this employee
+  const managerFixedStart = employee?.dutyStartTime || '09:00';
+  const managerFixedEnd = employee?.dutyEndTime || '18:00';
+
+  // Form states - Add Attendance (defaults to manager-fixed time for this employee)
+  const [addDate, setAddDate] = useState(getLocalTodayDateStr());
+  const [addClockIn, setAddClockIn] = useState(managerFixedStart);
+  const [addClockOut, setAddClockOut] = useState(managerFixedEnd);
+
+  // Keep default manual entry time synced with the employee's manager-fixed time when modal is closed
+  useEffect(() => {
+    if (!showAddModal && employee) {
+      setAddClockIn(employee.dutyStartTime || '09:00');
+      setAddClockOut(employee.dutyEndTime || '18:00');
+    }
+  }, [employee?.id, employee?.dutyStartTime, employee?.dutyEndTime, showAddModal]);
 
   // Form states - Edit Attendance
   const [editDate, setEditDate] = useState('');
   const [editClockIn, setEditClockIn] = useState('');
   const [editClockOut, setEditClockOut] = useState('');
+
+  // Live clock and attendance status banner
+  const [liveTime24h, setLiveTime24h] = useState(getCurrentTime24h());
+  const [punchTimeOverride, setPunchTimeOverride] = useState<string>('');
+  const [attendanceBanner, setAttendanceBanner] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setLiveTime24h(getCurrentTime24h());
+    }, 15000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const showAttendanceFeedback = (type: 'success' | 'error' | 'info', text: string) => {
+    setAttendanceBanner({ type, text });
+    setTimeout(() => {
+      setAttendanceBanner((prev) => (prev?.text === text ? null : prev));
+    }, 6500);
+  };
 
   // Salary advance request state
   const [advanceAmount, setAdvanceAmount] = useState('');
@@ -239,40 +293,255 @@ export default function EmployeeView({
   );
 
   const isSuspended = employee.status === 'suspended';
+  // Manager Lock/Unlock for editing 2 or more days previous attendance (false = Locked to 2 days, true = Unlocked for all previous days)
+  const isEditUnlockedByManager = employee.attendanceEditUnlocked === true;
+
+  const todayStr = getLocalTodayDateStr();
+  const minEditableDateStr = getMinEditableDateStr(todayStr);
+
+  // All shifts logged today for this employee (sorted chronologically by clockIn)
+  const todayShifts = useMemo(
+    () =>
+      allEmpAttendances
+        .filter((a) => a.date === todayStr)
+        .sort((a, b) => a.clockIn.localeCompare(b.clockIn)),
+    [allEmpAttendances, todayStr]
+  );
+
+  // Earliest allowed next check-in time today (e.g., if 10:00–17:00 is logged, returns "17:01")
+  const nextAllowedCheckInToday = useMemo(
+    () => getNextAllowedCheckInTimeForDate(todayShifts),
+    [todayShifts]
+  );
+
+  // Active check-in session for this employee
+  const activeCheckIn = employee.activeCheckIn || null;
+
+  // Effective time used when clicking Check In or Check Out button
+  const effectivePunchTime = useMemo(() => {
+    if (punchTimeOverride) return punchTimeOverride;
+    if (activeCheckIn) {
+      // If liveTime24h is <= activeCheckIn.clockIn, suggest clockIn + 1 min so quick test check-out is valid
+      const inMin = parseTimeToMinutes(activeCheckIn.clockIn);
+      const liveMin = parseTimeToMinutes(liveTime24h);
+      if (liveMin <= inMin) {
+        return formatMinutesTo24h(inMin + 1);
+      }
+      return liveTime24h;
+    }
+    if (nextAllowedCheckInToday) {
+      const nextMin = parseTimeToMinutes(nextAllowedCheckInToday);
+      const liveMin = parseTimeToMinutes(liveTime24h);
+      if (liveMin < nextMin) {
+        return nextAllowedCheckInToday;
+      }
+    }
+    return liveTime24h;
+  }, [punchTimeOverride, activeCheckIn, nextAllowedCheckInToday, liveTime24h]);
+
+  // Same-day shifts and time validation for manual Add Shift modal
+  const sameDayAddShifts = useMemo(
+    () =>
+      allEmpAttendances
+        .filter((a) => a.date === addDate)
+        .sort((a, b) => a.clockIn.localeCompare(b.clockIn)),
+    [allEmpAttendances, addDate]
+  );
+
+  const addShiftValidation = useMemo(
+    () => validateSameDayShiftRange(sameDayAddShifts, addClockIn, addClockOut),
+    [sameDayAddShifts, addClockIn, addClockOut]
+  );
+
+  // Same-day shifts and time validation for Edit Shift modal
+  const sameDayEditShifts = useMemo(
+    () =>
+      showEditModal
+        ? allEmpAttendances
+            .filter((a) => a.date === editDate && a.id !== showEditModal.id)
+            .sort((a, b) => a.clockIn.localeCompare(b.clockIn))
+        : [],
+    [allEmpAttendances, showEditModal, editDate]
+  );
+
+  const editShiftValidation = useMemo(
+    () =>
+      showEditModal
+        ? validateSameDayShiftRange(sameDayEditShifts, editClockIn, editClockOut, showEditModal.id)
+        : { valid: true },
+    [showEditModal, sameDayEditShifts, editClockIn, editClockOut]
+  );
 
   const liveShiftTypeAdd = detectShiftType(addClockIn, addClockOut);
   const liveHoursAdd = calculateHoursWorked(addClockIn, addClockOut);
   const liveShiftTypeEdit = (editClockIn && editClockOut) ? detectShiftType(editClockIn, editClockOut) : 'Day';
   const liveHoursEdit = (editClockIn && editClockOut) ? calculateHoursWorked(editClockIn, editClockOut) : 0;
 
+  const handleQuickCheckInPress = () => {
+    if (isSuspended) {
+      showAttendanceFeedback('error', 'Your account is currently suspended. Check-In is disabled.');
+      return;
+    }
+    if (activeCheckIn) {
+      showAttendanceFeedback(
+        'info',
+        `You are already checked in since ${format24hTo12h(activeCheckIn.clockIn)} on ${activeCheckIn.date}. Press Check Out to complete and save your attendance.`
+      );
+      return;
+    }
+    const chosenCheckIn = punchTimeOverride || effectivePunchTime;
+    const checkInValidation = validateSameDayCheckInTime(todayShifts, chosenCheckIn);
+    if (!checkInValidation.valid) {
+      showAttendanceFeedback('error', checkInValidation.message || 'Same-day check-in time conflict.');
+      return;
+    }
+    if (onCheckIn) {
+      const res = onCheckIn(employee.id, chosenCheckIn);
+      showAttendanceFeedback(res.success ? 'success' : 'error', res.message);
+      if (res.success) {
+        setPunchTimeOverride('');
+      }
+    }
+  };
+
+  const handleQuickCheckOutPress = () => {
+    if (isSuspended) {
+      showAttendanceFeedback('error', 'Your account is currently suspended. Check-Out is disabled.');
+      return;
+    }
+    if (!activeCheckIn) {
+      showAttendanceFeedback('error', 'Please press Check In first before checking out.');
+      return;
+    }
+    const chosenCheckOut = punchTimeOverride || effectivePunchTime;
+    const targetMonth = activeCheckIn.date.slice(0, 7);
+    if (onCheckOut) {
+      const res = onCheckOut(employee.id, chosenCheckOut);
+      showAttendanceFeedback(res.success ? 'success' : 'error', res.message);
+      if (res.success) {
+        setPunchTimeOverride('');
+        if (selectedMonth !== 'all' && selectedMonth !== targetMonth) {
+          setSelectedMonth(targetMonth);
+        }
+      }
+    } else {
+      // Fallback if onCheckOut prop not provided
+      const res = onAddAttendance(employee.id, activeCheckIn.date, activeCheckIn.clockIn, chosenCheckOut);
+      if (res && !res.success) {
+        showAttendanceFeedback('error', res.message);
+      } else {
+        setPunchTimeOverride('');
+        showAttendanceFeedback(
+          'success',
+          `Checked out at ${format24hTo12h(chosenCheckOut)}! Attendance for ${activeCheckIn.date} (${format24hTo12h(activeCheckIn.clockIn)} – ${format24hTo12h(chosenCheckOut)}) automatically saved.`
+        );
+      }
+    }
+  };
+
   const handleAddAttendanceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSuspended) {
-      alert('Your account is currently suspended. Shift logging is disabled.');
+      showAttendanceFeedback('error', 'Your account is currently suspended. Shift logging is disabled.');
       return;
     }
     if (addDate && addClockIn && addClockOut) {
-      onAddAttendance(employee.id, addDate, addClockIn, addClockOut);
+      if (!addShiftValidation.valid) {
+        showAttendanceFeedback(
+          'error',
+          addShiftValidation.message || 'Same-day shift time conflict.'
+        );
+        return;
+      }
+      const res = onAddAttendance(employee.id, addDate, addClockIn, addClockOut);
+      if (res && !res.success) {
+        showAttendanceFeedback('error', res.message);
+        return;
+      }
+      const targetMonth = addDate.slice(0, 7);
+      if (selectedMonth !== 'all' && selectedMonth !== targetMonth) {
+        setSelectedMonth(targetMonth);
+      }
       setShowAddModal(false);
-      setAddClockIn('09:00');
-      setAddClockOut('17:00');
+      setAddClockIn(managerFixedStart);
+      setAddClockOut(managerFixedEnd);
+      showAttendanceFeedback(
+        'success',
+        res?.message || `Attendance for ${addDate} (${format24hTo12h(addClockIn)} – ${format24hTo12h(addClockOut)}) saved.`
+      );
     }
   };
 
   const handleEditClick = (att: Attendance) => {
     if (isSuspended) return;
+    // First check manager lock or unlock to edit; if locked, only allow up to 2 days before
+    if (!canEmployeeEditAttendance(att.date, isEditUnlockedByManager, todayStr)) {
+      showAttendanceFeedback(
+        'error',
+        `Update locked by Manager: You can only edit attendance up to 2 days before (${minEditableDateStr} to ${todayStr}). For special cases, ask your Manager to unlock older attendance editing.`
+      );
+      return;
+    }
     setShowEditModal(att);
     setEditDate(att.date);
     setEditClockIn(att.clockIn);
     setEditClockOut(att.clockOut);
   };
 
+  const handleDeleteClick = (att: Attendance) => {
+    if (isSuspended) return;
+    // First check manager lock or unlock to delete; if locked, only allow up to 2 days before
+    if (!canEmployeeEditAttendance(att.date, isEditUnlockedByManager, todayStr)) {
+      showAttendanceFeedback(
+        'error',
+        `Delete locked by Manager: You can only delete attendance up to 2 days before (${minEditableDateStr} to ${todayStr}). For special cases, ask your Manager to unlock older attendance editing.`
+      );
+      return;
+    }
+    const res = onDeleteAttendance(att.id);
+    if (res && !res.success) {
+      showAttendanceFeedback('error', res.message);
+    } else {
+      showAttendanceFeedback('info', res?.message || `Attendance record for ${att.date} deleted.`);
+    }
+  };
+
   const handleEditAttendanceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSuspended) return;
     if (showEditModal && editDate && editClockIn && editClockOut) {
-      onEditAttendance(showEditModal.id, editDate, editClockIn, editClockOut);
+      // First check manager lock or unlock to edit
+      if (!canEmployeeEditAttendance(showEditModal.date, isEditUnlockedByManager, todayStr)) {
+        showAttendanceFeedback(
+          'error',
+          `Update locked by Manager: You can only update attendance records from the previous 2 days (${minEditableDateStr} to ${todayStr}) unless unlocked by the Manager.`
+        );
+        return;
+      }
+      if (!canEmployeeEditAttendance(editDate, isEditUnlockedByManager, todayStr)) {
+        showAttendanceFeedback(
+          'error',
+          `Invalid date while locked: You can only set attendance dates within the previous 2 days (${minEditableDateStr} to ${todayStr}) unless unlocked by the Manager.`
+        );
+        return;
+      }
+      if (!editShiftValidation.valid) {
+        showAttendanceFeedback(
+          'error',
+          editShiftValidation.message || 'Same-day shift time conflict.'
+        );
+        return;
+      }
+      const res = onEditAttendance(showEditModal.id, editDate, editClockIn, editClockOut);
+      if (res && !res.success) {
+        showAttendanceFeedback('error', res.message);
+        return;
+      }
       setShowEditModal(null);
+      showAttendanceFeedback(
+        'success',
+        res?.message || `Attendance for ${editDate} updated (${format24hTo12h(editClockIn)} – ${format24hTo12h(editClockOut)}).`
+      );
     }
   };
 
@@ -583,7 +852,7 @@ export default function EmployeeView({
                 <span className="text-indigo-600 flex items-center gap-1">
                   <Moon className="w-3.5 h-3.5" /> {stats.nightHours} Night
                 </span>
-                {employee.employeeType === 'full-time' && stats.overtimeHours > 0 && (
+                {stats.overtimeHours > 0 && (
                   <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 text-[10px] font-bold">
                     +{stats.overtimeHours} hrs OT
                   </span>
@@ -789,8 +1058,9 @@ export default function EmployeeView({
 
           {/* Active tab contents rendering */}
           {employeeTab === 'shifts' && (
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200" id="attendance-tab-content">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5" id="attendance-tab-content">
+              {/* Top Header + Manual Log Shift Button */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="font-bold text-slate-900 text-lg">
                     My Attendance & Shift Logs
@@ -799,24 +1069,255 @@ export default function EmployeeView({
                     Showing {formatMonthDisplay(selectedMonth)} • {employeeAttendances.length} shift(s) logged
                   </p>
                 </div>
-                <button
-                  type="button"
-                  id="log-shift-button"
-                  disabled={isSuspended}
-                  onClick={() => {
-                    if (isSuspended) return;
-                    setShowAddModal(true);
-                  }}
-                  className={`w-full sm:w-auto text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 ${
-                    isSuspended
-                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                      : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    id="log-shift-button"
+                    disabled={isSuspended}
+                    onClick={() => {
+                      if (isSuspended) return;
+                      setAddDate(todayStr);
+                      // Default to Manager-fixed time for this employee so they don't have to set time every day.
+                      // Only fall back to nextAllowedCheckInToday if the manager-fixed time conflicts with an already logged shift today.
+                      const fixedRangeCheck = validateSameDayShiftRange(
+                        todayShifts,
+                        managerFixedStart,
+                        managerFixedEnd
+                      );
+                      if (todayShifts.length === 0 || fixedRangeCheck.valid) {
+                        setAddClockIn(managerFixedStart);
+                        setAddClockOut(managerFixedEnd);
+                      } else if (nextAllowedCheckInToday) {
+                        setAddClockIn(nextAllowedCheckInToday);
+                        const nextOutMin = parseTimeToMinutes(nextAllowedCheckInToday) + 180;
+                        setAddClockOut(formatMinutesTo24h(nextOutMin));
+                      } else {
+                        setAddClockIn(managerFixedStart);
+                        setAddClockOut(managerFixedEnd);
+                      }
+                      setShowAddModal(true);
+                    }}
+                    className={`w-full sm:w-auto text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 ${
+                      isSuspended
+                        ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                        : 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer'
+                    }`}
+                    title={isSuspended ? 'Logging restricted while suspended' : 'Manual Shift Entry'}
+                  >
+                    <Plus className="w-4 h-4" />
+                    {isSuspended ? 'Logging Disabled (Suspended)' : 'Manual Shift Entry'}
+                  </button>
+                </div>
+              </div>
+
+              {/* One-Click Check-In & Check-Out Auto-Save Panel */}
+              <div
+                id="quick-checkin-checkout-panel"
+                className={`p-4 sm:p-5 rounded-2xl border transition flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                  activeCheckIn
+                    ? 'bg-amber-50/70 border-amber-300 shadow-xs'
+                    : todayShifts.length > 0
+                    ? 'bg-emerald-50/60 border-emerald-200'
+                    : 'bg-indigo-50/60 border-indigo-200'
+                }`}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-indigo-600" />
+                      Quick Attendance Punch (Auto-Save)
+                    </span>
+                    <span className="px-2 py-0.5 bg-white border border-slate-200 rounded-md text-[11px] font-mono font-bold text-slate-700">
+                      Today: {todayStr} • {format24hTo12h(liveTime24h)}
+                    </span>
+                    {activeCheckIn && (
+                      <span className="px-2.5 py-0.5 bg-amber-200/80 text-amber-950 rounded-md text-[11px] font-extrabold inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-amber-600 animate-ping" />
+                        Checked In at {format24hTo12h(activeCheckIn.clockIn)} • Counted in Working Today
+                      </span>
+                    )}
+                    {todayShifts.length > 0 && (
+                      <span className="px-2.5 py-0.5 bg-emerald-200/80 text-emerald-950 rounded-md text-[11px] font-extrabold inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                        {todayShifts.length} Shift{todayShifts.length > 1 ? 's' : ''} Logged Today
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium">
+                    {activeCheckIn ? (
+                      <>
+                        Active shift started at <strong className="font-mono text-slate-900">{format24hTo12h(activeCheckIn.clockIn)} ({activeCheckIn.clockIn})</strong> on{' '}
+                        <strong className="font-mono text-slate-900">{activeCheckIn.date}</strong> (Est.{' '}
+                        <strong>{calculateHoursWorked(activeCheckIn.clockIn, effectivePunchTime)} hrs</strong>). You are counted in{' '}
+                        <strong className="text-emerald-700">Currently Working Today</strong>. Press <strong>Check Out</strong> to auto-save!
+                      </>
+                    ) : todayShifts.length > 0 ? (
+                      <>
+                        Today&apos;s logged shift(s):{' '}
+                        {todayShifts.map((s, i) => (
+                          <span key={s.id} className="font-mono font-bold text-slate-800">
+                            {i > 0 ? ', ' : ''}
+                            {format24hTo12h(s.clockIn)}–{format24hTo12h(s.clockOut)} ({s.clockIn}–{s.clockOut})
+                          </span>
+                        ))}
+                        . Next check-in today must start from{' '}
+                        <strong className="font-mono text-indigo-700">
+                          {nextAllowedCheckInToday ? `${format24hTo12h(nextAllowedCheckInToday)} (${nextAllowedCheckInToday})` : ''}
+                        </strong>{' '}
+                        or later.
+                      </>
+                    ) : (
+                      <>
+                        Press <strong>Check In</strong> when starting work (immediately counts you in <strong>Currently Working Today</strong>) and <strong>Check Out</strong> when leaving to auto-save attendance.
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                {/* Punch Time Selector + Check In & Check Out Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-2xs">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase">
+                      {activeCheckIn ? 'Out Time:' : 'In Time:'}
+                    </span>
+                    <input
+                      type="time"
+                      id="quick-punch-time-input"
+                      value={effectivePunchTime}
+                      onChange={(e) => setPunchTimeOverride(e.target.value)}
+                      disabled={isSuspended}
+                      className="text-xs font-mono font-bold text-slate-800 bg-transparent outline-none cursor-pointer"
+                      title="Adjust punch time or leave at current/next valid time"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    id="quick-check-in-button"
+                    disabled={isSuspended || !!activeCheckIn}
+                    onClick={handleQuickCheckInPress}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center gap-2 shadow-xs ${
+                      isSuspended || activeCheckIn
+                        ? 'bg-slate-200/80 text-slate-400 border border-slate-300 cursor-not-allowed'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                    }`}
+                    title={
+                      activeCheckIn
+                        ? `Already checked in at ${activeCheckIn.clockIn}`
+                        : `Press to Check In at ${effectivePunchTime}`
+                    }
+                  >
+                    <LogIn className="w-4 h-4" />
+                    {activeCheckIn
+                      ? `Checked In (${format24hTo12h(activeCheckIn.clockIn)})`
+                      : todayShifts.length > 0
+                      ? `Check In Next Shift (${format24hTo12h(effectivePunchTime)})`
+                      : `Check In (${format24hTo12h(effectivePunchTime)})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    id="quick-check-out-button"
+                    disabled={isSuspended || !activeCheckIn}
+                    onClick={handleQuickCheckOutPress}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center gap-2 shadow-xs ${
+                      isSuspended || !activeCheckIn
+                        ? 'bg-slate-200/80 text-slate-400 border border-slate-300 cursor-not-allowed'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer animate-pulse'
+                    }`}
+                    title={
+                      activeCheckIn
+                        ? `Press to Check Out at ${effectivePunchTime} and auto-save attendance`
+                        : 'Check in first to enable Check Out'
+                    }
+                  >
+                    <LogOut className="w-4 h-4" />
+                    {activeCheckIn ? `Check Out & Auto-Save (${format24hTo12h(effectivePunchTime)})` : 'Check Out'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Feedback Alert Banner for Check-In / Check-Out / Duplicate / 2-Day Window */}
+              <AnimatePresence>
+                {attendanceBanner && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    id="attendance-status-banner"
+                    className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
+                      attendanceBanner.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : attendanceBanner.type === 'error'
+                        ? 'bg-rose-50 border-rose-200 text-rose-900'
+                        : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {attendanceBanner.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : attendanceBanner.type === 'error' ? (
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      ) : (
+                        <Info className="w-4 h-4 text-indigo-600 shrink-0" />
+                      )}
+                      <span>{attendanceBanner.text}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttendanceBanner(null)}
+                      className="text-slate-400 hover:text-slate-700 p-1 rounded cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Manager Lock/Unlock & 2-Day Edit/Delete Policy Notice */}
+              <div
+                id="employee-attendance-edit-policy-banner"
+                className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border rounded-xl text-[11px] ${
+                  isEditUnlockedByManager
+                    ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-600'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-medium">
+                  {isEditUnlockedByManager ? (
+                    <Unlock className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-indigo-600 shrink-0" />
+                  )}
+                  <span>
+                    {isEditUnlockedByManager ? (
+                      <>
+                        <strong>Special Manager Unlock Active:</strong> The Manager has unlocked your attendance edit access. You can currently <strong>edit or delete 2 or more days previous attendance</strong> records. (Default manual entry time: <span className="font-mono font-bold">{managerFixedStart}–{managerFixedEnd}</span>)
+                      </>
+                    ) : (
+                      <>
+                        <strong>Attendance Edit Locked (2-Day Rule):</strong> When locked by Manager, you can edit/delete attendance up to <strong>2 days before</strong> (<span className="font-mono font-bold text-slate-800">{minEditableDateStr}</span> to <span className="font-mono font-bold text-slate-800">{todayStr}</span>). For special cases (&gt;2 days), the Manager can unlock your account. (Default manual time: <span className="font-mono font-bold text-indigo-700">{managerFixedStart}–{managerFixedEnd}</span>)
+                      </>
+                    )}
+                  </span>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1 border ${
+                    isEditUnlockedByManager
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-slate-200/80 text-slate-700 border-slate-300'
                   }`}
-                  title={isSuspended ? 'Logging restricted while suspended' : 'Log New Shift'}
                 >
-                  <Plus className="w-4 h-4" />
-                  {isSuspended ? 'Logging Disabled (Suspended)' : 'Log New Shift'}
-                </button>
+                  {isEditUnlockedByManager ? (
+                    <>
+                      <Unlock className="w-3 h-3" /> Unlocked by Manager (2+ Days Editable)
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3 h-3" /> Locked (2-Day Window)
+                    </>
+                  )}
+                </span>
               </div>
 
               {/* Attendance Table */}
@@ -844,14 +1345,39 @@ export default function EmployeeView({
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {employeeAttendances.map((att) => {
+                        const shiftMetrics = calculateFullTimeShiftMetrics(att, employee);
                         const ftMetrics = employee.employeeType === 'full-time'
-                          ? calculateFullTimeShiftMetrics(att, employee)
+                          ? shiftMetrics
                           : null;
+                        const isWithin2Days = isAttendanceWithinEditableWindow(att.date, todayStr);
+                        // First check manager lock or unlock; if locked, only allow 2 days before
+                        const canModify = canEmployeeEditAttendance(att.date, isEditUnlockedByManager, todayStr);
+                        const daysAgo = getAttendanceDaysAgo(att.date, todayStr);
                         return (
                           <tr key={att.id} className="hover:bg-slate-50/70 transition">
                             <td className="py-3.5 px-4">
-                              <span className="font-semibold text-slate-900 block">{att.date}</span>
-                              {ftMetrics && (
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-slate-900">{att.date}</span>
+                                {canModify ? (
+                                  isWithin2Days ? (
+                                    <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold">
+                                      {daysAgo === 0 ? 'Today • Editable' : `${daysAgo}d ago • Editable`}
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[9px] font-bold inline-flex items-center gap-0.5">
+                                      <Unlock className="w-2.5 h-2.5 text-emerald-600" /> Unlocked by Manager ({daysAgo}d ago)
+                                    </span>
+                                  )
+                                ) : (
+                                  <span
+                                    className="px-1.5 py-0.5 bg-slate-100 text-slate-500 border border-slate-200 rounded text-[9px] font-semibold inline-flex items-center gap-0.5"
+                                    title={`Locked by Manager: Only attendance from the previous 2 days (${minEditableDateStr} to ${todayStr}) can be edited unless Manager unlocks your account`}
+                                  >
+                                    <Lock className="w-2.5 h-2.5 text-slate-400" /> Locked (&gt;2d)
+                                  </span>
+                                )}
+                              </div>
+                              {ftMetrics ? (
                                 <div className="flex flex-wrap gap-1 mt-1">
                                   {ftMetrics.overtimeHours > 0 && (
                                     <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded text-[9px] font-bold">
@@ -873,6 +1399,14 @@ export default function EmployeeView({
                                     </span>
                                   )}
                                 </div>
+                              ) : (
+                                shiftMetrics.overtimeHours > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded text-[9px] font-bold">
+                                      +{shiftMetrics.overtimeHours}h OT (${shiftMetrics.overtimePay})
+                                    </span>
+                                  </div>
+                                )
                               )}
                             </td>
                             <td className="py-3.5 px-4 text-slate-600 font-mono text-xs">{att.clockIn}</td>
@@ -924,26 +1458,45 @@ export default function EmployeeView({
                               )}
                             </td>
                             <td className="py-3.5 px-4 text-right">
-                              <div className="flex justify-end gap-2">
-                                <button
-                                  type="button"
-                                  id={`edit-attendance-${att.id}`}
-                                  onClick={() => handleEditClick(att)}
-                                  className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
-                                  title="Edit Entry"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  id={`delete-attendance-${att.id}`}
-                                  onClick={() => onDeleteAttendance(att.id)}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
-                                  title="Delete Entry"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
+                              {canModify ? (
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    id={`edit-attendance-${att.id}`}
+                                    onClick={() => handleEditClick(att)}
+                                    className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                                    title="Edit Entry (within 2-day window)"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    id={`delete-attendance-${att.id}`}
+                                    onClick={() => handleDeleteClick(att)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                                    title="Delete Entry (within 2-day window)"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex justify-end items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    id={`locked-attendance-${att.id}`}
+                                    onClick={() =>
+                                      showAttendanceFeedback(
+                                        'error',
+                                        `Update/Delete locked for ${att.date}: When locked by Manager, you can only edit attendance up to 2 days before (${minEditableDateStr} to ${todayStr}). Ask your Manager to unlock older attendance editing for special cases.`
+                                      )
+                                    }
+                                    className="px-2 py-1 bg-slate-100 text-slate-400 border border-slate-200 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-not-allowed"
+                                    title={`Locked (>2 days): Manager can unlock for special cases`}
+                                  >
+                                    <Lock className="w-3 h-3" /> Locked
+                                  </button>
+                                </div>
+                              )}
                             </td>
                           </tr>
                         );
@@ -964,7 +1517,19 @@ export default function EmployeeView({
                   <p className="text-xs text-slate-400 mb-4">Your hourly pay rates and bonuses are configured and authorized by the administration.</p>
                   
                   <div className="space-y-3" id="employee-rates-read-only">
-                    {employee.employeeType === 'full-time' && (
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                      <div>
+                        <span className="text-xs font-bold text-slate-800 block">Designation</span>
+                        <span className="text-[10px] text-slate-400 font-medium">Official role assigned by the Manager</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-xs font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg inline-block" id="employee-designation-display">
+                          {employee.designation || (employee.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}
+                        </span>
+                      </div>
+                    </div>
+
+                    {employee.employeeType === 'full-time' ? (
                       <>
                         <div className="flex items-center justify-between p-3.5 bg-emerald-50/60 border border-emerald-100 rounded-xl">
                           <div>
@@ -990,6 +1555,19 @@ export default function EmployeeView({
                           </div>
                         </div>
                       </>
+                    ) : (
+                      <div className="flex items-center justify-between p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-xl">
+                        <div>
+                          <span className="text-xs font-bold text-indigo-900 block">Fixed Attendance Time</span>
+                          <span className="text-[10px] text-indigo-600 font-medium">Set by Manager • Used only for calculating overtime</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-sm font-extrabold text-indigo-950 font-mono" id="employee-duty-time-display">
+                            {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
+                          </span>
+                          <span className="text-indigo-400 text-[10px] block font-semibold">For OT Calculation</span>
+                        </div>
+                      </div>
                     )}
 
                     <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
@@ -1365,15 +1943,84 @@ export default function EmployeeView({
                     <input
                       type="date"
                       id="add-attendance-date-input"
+                      max={todayStr}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm text-slate-800 font-medium"
                       value={addDate}
-                      onChange={(e) => setAddDate(e.target.value)}
+                      onChange={(e) => {
+                        const newDate = e.target.value;
+                        setAddDate(newDate);
+                        const dayShifts = allEmpAttendances.filter((a) => a.date === newDate);
+                        // Use Manager-fixed default time if valid on that date; otherwise advance to next allowed check-in time
+                        const fixedCheck = validateSameDayShiftRange(
+                          dayShifts,
+                          managerFixedStart,
+                          managerFixedEnd
+                        );
+                        if (dayShifts.length === 0 || fixedCheck.valid) {
+                          setAddClockIn(managerFixedStart);
+                          setAddClockOut(managerFixedEnd);
+                        } else {
+                          const nextValid = getNextAllowedCheckInTimeForDate(dayShifts);
+                          if (nextValid) {
+                            setAddClockIn(nextValid);
+                            setAddClockOut(formatMinutesTo24h(parseTimeToMinutes(nextValid) + 180));
+                          }
+                        }
+                      }}
                       required
                     />
-                    {/*notification for attendence <p className="text-[11px] text-indigo-600 mt-1 font-semibold flex items-start gap-1">
-                      <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-indigo-500" />
-                      <span>Use the <strong>check-in / starting date</strong>. If the shift crosses midnight (e.g. Saturday 9:00 PM to Sunday 3:00 AM), set this to Saturday.</span>
-                    </p>*/}
+                    {sameDayAddShifts.length > 0 && (
+                      <div className="mt-2 p-2.5 bg-indigo-50/80 border border-indigo-200 rounded-xl text-[11px] text-indigo-900 font-medium space-y-1">
+                        <div className="font-bold flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>Existing Shift(s) on {addDate}:</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {sameDayAddShifts.map((s) => (
+                            <span key={s.id} className="px-2 py-0.5 bg-white border border-indigo-200 rounded font-mono font-bold text-[10px] text-indigo-800">
+                              {format24hTo12h(s.clockIn)} – {format24hTo12h(s.clockOut)} ({s.clockIn}–{s.clockOut})
+                            </span>
+                          ))}
+                        </div>
+                        {getNextAllowedCheckInTimeForDate(sameDayAddShifts) && (
+                          <div className="text-[10px] text-indigo-700 font-semibold">
+                            • Next shift after {format24hTo12h(sameDayAddShifts[sameDayAddShifts.length - 1].clockOut)} must check in from{' '}
+                            <strong className="font-mono">
+                              {format24hTo12h(getNextAllowedCheckInTimeForDate(sameDayAddShifts)!)} ({getNextAllowedCheckInTimeForDate(sameDayAddShifts)})
+                            </strong>{' '}
+                            or later.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {!addShiftValidation.valid && (
+                      <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800 font-semibold flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{addShiftValidation.message}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Manager-Fixed Default Time Helper Banner */}
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 bg-indigo-50/70 border border-indigo-200 rounded-xl text-[11px] text-indigo-900">
+                    <div>
+                      <span className="font-bold">Default Time (Fixed by Manager): </span>
+                      <span className="font-mono font-extrabold text-indigo-700">
+                        {format24hTo12h(managerFixedStart)} – {format24hTo12h(managerFixedEnd)} ({managerFixedStart} – {managerFixedEnd})
+                      </span>
+                    </div>
+                    {(addClockIn !== managerFixedStart || addClockOut !== managerFixedEnd) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddClockIn(managerFixedStart);
+                          setAddClockOut(managerFixedEnd);
+                        }}
+                        className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-bold transition cursor-pointer shrink-0"
+                      >
+                        Reset to Fixed Time
+                      </button>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
@@ -1480,33 +2127,53 @@ export default function EmployeeView({
                         )}
                       </div>
                     );
-                  })() : (
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs text-slate-600">
-                      <div className="flex justify-between">
-                        <span className="font-semibold text-slate-500">Auto-Detected Shift:</span>
-                        {liveShiftTypeAdd === 'Night' ? (
-                          <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
-                            <Moon className="w-3.5 h-3.5" /> Night Shift (12AM - 7AM)
+                  })() : (() => {
+                    const ptMetrics = calculateFullTimeShiftMetrics(
+                      employee,
+                      addClockIn,
+                      addClockOut,
+                      addDate || '2026-01-01'
+                    );
+                    return (
+                      <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs text-slate-600">
+                        <div className="flex justify-between items-center border-b border-slate-200 pb-1.5">
+                          <span className="font-bold text-slate-800">Part-Time Shift Preview</span>
+                          <span className="text-[10px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 font-mono">
+                            OT Window: {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-bold text-amber-700">
-                            <Sun className="w-3.5 h-3.5" /> Day Shift
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold text-slate-500">Auto-Detected Shift:</span>
+                          {liveShiftTypeAdd === 'Night' ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
+                              <Moon className="w-3.5 h-3.5" /> Night Shift (12AM - 7AM)
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+                              <Sun className="w-3.5 h-3.5" /> Day Shift
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold text-slate-500">Shift Duration:</span>
+                          <span className="font-bold text-slate-800">{liveHoursAdd} hours</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold text-slate-500">Overtime Calculated:</span>
+                          <span className={`font-bold ${ptMetrics.overtimeHours > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                            {ptMetrics.overtimeHours > 0 ? `+${ptMetrics.overtimeHours} hrs ($${ptMetrics.overtimePay})` : '0 hrs'}
                           </span>
-                        )}
+                        </div>
+                        <div className="flex justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-200">
+                          <span>Pay Estimate:</span>
+                          <span className="font-semibold text-slate-700">
+                            ${(liveHoursAdd * employee.hourlyRate).toFixed(2)}
+                            {liveShiftTypeAdd === 'Night' && ` + $${employee.nightBonus} Night Bonus`}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="font-semibold text-slate-500">Shift Duration:</span>
-                        <span className="font-bold text-slate-800">{liveHoursAdd} hours</span>
-                      </div>
-                      <div className="flex justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-200">
-                        <span>Pay Estimate:</span>
-                        <span className="font-semibold text-slate-700">
-                          ${(liveHoursAdd * employee.hourlyRate).toFixed(2)}
-                          {liveShiftTypeAdd === 'Night' && ` + $${employee.nightBonus} Night Bonus`}
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   <div className="flex justify-end gap-3 pt-2">
                     <button
@@ -1519,9 +2186,14 @@ export default function EmployeeView({
                     <button
                       type="submit"
                       id="submit-new-attendance"
-                      className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition cursor-pointer"
+                      disabled={!addShiftValidation.valid}
+                      className={`text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition ${
+                        !addShiftValidation.valid
+                          ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                          : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
+                      }`}
                     >
-                      Save Shift Entry
+                      {!addShiftValidation.valid ? 'Time Conflict Blocked' : 'Save Shift Entry'}
                     </button>
                   </div>
                 </form>
@@ -1553,18 +2225,48 @@ export default function EmployeeView({
 
                 <form onSubmit={handleEditAttendanceSubmit} className="p-6 space-y-4" id="edit-attendance-form-element">
                   <div>
-                    <label className="text-xs font-semibold text-slate-500 block mb-1">Date</label>
+                    <label className="text-xs font-semibold text-slate-500 block mb-1">
+                      {isEditUnlockedByManager
+                        ? `Date (Unlocked by Manager: Can Edit 2+ Days Previous Attendance)`
+                        : `Date (Locked to Previous 2 Days: ${minEditableDateStr} to ${todayStr})`}
+                    </label>
                     <input
                       type="date"
                       id="edit-attendance-date-input"
+                      min={isEditUnlockedByManager ? undefined : minEditableDateStr}
+                      max={todayStr}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm text-slate-800 font-medium"
                       value={editDate}
                       onChange={(e) => setEditDate(e.target.value)}
                       required
                     />
+                    {!editShiftValidation.valid && (
+                      <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800 font-semibold flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{editShiftValidation.message}</span>
+                      </div>
+                    )}
+                    {!canEmployeeEditAttendance(editDate, isEditUnlockedByManager, todayStr) && (
+                      <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 font-semibold flex items-start gap-2">
+                        <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          While locked by the Manager, employees can only edit attendance within the previous 2 days ({minEditableDateStr} to {todayStr}).
+                        </span>
+                      </div>
+                    )}
                     <p className="text-[11px] text-indigo-600 mt-1 font-semibold flex items-start gap-1">
                       <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-indigo-500" />
-                      <span>Use the <strong>check-in / starting date</strong>. If the shift crosses midnight (e.g. Saturday 9:00 PM to Sunday 3:00 AM), set this to Saturday.</span>
+                      <span>
+                        {isEditUnlockedByManager ? (
+                          <>
+                            <strong>Special Manager Unlock Active:</strong> You can edit 2 or more days previous attendance records.
+                          </>
+                        ) : (
+                          <>
+                            Use the <strong>check-in / starting date</strong>. When locked by Manager, only attendance from the previous 2 days can be modified.
+                          </>
+                        )}
+                      </span>
                     </p>
                   </div>
 
@@ -1672,33 +2374,53 @@ export default function EmployeeView({
                         )}
                       </div>
                     );
-                  })() : (
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs text-slate-600">
-                      <div className="flex justify-between">
-                        <span className="font-semibold text-slate-500">Auto-Detected Shift:</span>
-                        {liveShiftTypeEdit === 'Night' ? (
-                          <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
-                            <Moon className="w-3.5 h-3.5" /> Night Shift (12AM - 7AM)
+                  })() : (() => {
+                    const ptMetrics = calculateFullTimeShiftMetrics(
+                      employee,
+                      editClockIn,
+                      editClockOut,
+                      editDate || '2026-01-01'
+                    );
+                    return (
+                      <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs text-slate-600">
+                        <div className="flex justify-between items-center border-b border-slate-200 pb-1.5">
+                          <span className="font-bold text-slate-800">Part-Time Shift Preview</span>
+                          <span className="text-[10px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 font-mono">
+                            OT Window: {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-bold text-amber-700">
-                            <Sun className="w-3.5 h-3.5" /> Day Shift
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold text-slate-500">Auto-Detected Shift:</span>
+                          {liveShiftTypeEdit === 'Night' ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
+                              <Moon className="w-3.5 h-3.5" /> Night Shift (12AM - 7AM)
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+                              <Sun className="w-3.5 h-3.5" /> Day Shift
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold text-slate-500">Shift Duration:</span>
+                          <span className="font-bold text-slate-800">{liveHoursEdit} hours</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold text-slate-500">Overtime Calculated:</span>
+                          <span className={`font-bold ${ptMetrics.overtimeHours > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                            {ptMetrics.overtimeHours > 0 ? `+${ptMetrics.overtimeHours} hrs ($${ptMetrics.overtimePay})` : '0 hrs'}
                           </span>
-                        )}
+                        </div>
+                        <div className="flex justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-200">
+                          <span>Pay Estimate:</span>
+                          <span className="font-semibold text-slate-700">
+                            ${(liveHoursEdit * employee.hourlyRate).toFixed(2)}
+                            {liveShiftTypeEdit === 'Night' && ` + $${employee.nightBonus} Night Bonus`}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="font-semibold text-slate-500">Shift Duration:</span>
-                        <span className="font-bold text-slate-800">{liveHoursEdit} hours</span>
-                      </div>
-                      <div className="flex justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-200">
-                        <span>Pay Estimate:</span>
-                        <span className="font-semibold text-slate-700">
-                          ${(liveHoursEdit * employee.hourlyRate).toFixed(2)}
-                          {liveShiftTypeEdit === 'Night' && ` + $${employee.nightBonus} Night Bonus`}
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   <div className="flex justify-end gap-3 pt-2">
                     <button
@@ -1711,7 +2433,12 @@ export default function EmployeeView({
                     <button
                       type="submit"
                       id="submit-edited-attendance"
-                      className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition cursor-pointer"
+                      disabled={!editShiftValidation.valid || !canEmployeeEditAttendance(editDate, isEditUnlockedByManager, todayStr)}
+                      className={`text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition ${
+                        !editShiftValidation.valid || !canEmployeeEditAttendance(editDate, isEditUnlockedByManager, todayStr)
+                          ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                          : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
+                      }`}
                     >
                       Save Changes
                     </button>

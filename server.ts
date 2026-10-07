@@ -11,6 +11,7 @@ app.use(express.json());
 interface EmployeeStore {
   id: string;
   name: string;
+  designation?: string;
   email?: string;
   hourlyRate?: number;
   nightBonus?: number;
@@ -436,7 +437,28 @@ app.post('/api/attendance', (req, res) => {
   if (!att || !att.id) {
     return res.status(400).json({ error: 'Invalid attendance record' });
   }
+  const toMin = (t: string): number => {
+    const [h, m] = (t || '00:00').split(':').map(Number);
+    return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
+  };
+  const newInMin = toMin(att.clockIn);
+  let newOutMin = toMin(att.clockOut);
+  if (newOutMin <= newInMin) newOutMin += 1440;
+
   const existingIdx = attendances.findIndex((a) => a.id === att.id);
+  const overlappingShift = attendances.find((a) => {
+    if (a.employeeId !== att.employeeId || a.date !== att.date || a.id === att.id) return false;
+    const inMin = toMin(a.clockIn);
+    let outMin = toMin(a.clockOut);
+    if (outMin <= inMin) outMin += 1440;
+    return newInMin <= outMin && newOutMin >= inMin;
+  });
+
+  if (overlappingShift) {
+    return res.status(409).json({
+      error: `Same-day time conflict: Shift (${overlappingShift.clockIn} – ${overlappingShift.clockOut}) already exists on ${att.date}. Next check-in must start at least 1 minute after ${overlappingShift.clockOut}.`,
+    });
+  }
   if (existingIdx !== -1) {
     attendances[existingIdx] = att;
   } else {

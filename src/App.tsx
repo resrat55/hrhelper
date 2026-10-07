@@ -27,6 +27,16 @@ import {
   detectShiftType,
   calculateHoursWorked,
   ensureEmployeeNotifications,
+  getLocalTodayDateStr,
+  getCurrentTime24h,
+  getMinEditableDateStr,
+  isAttendanceWithinEditableWindow,
+  canEmployeeEditAttendance,
+  validateSameDayCheckInTime,
+  validateSameDayShiftRange,
+  format24hTo12h,
+  parseTimeToMinutes,
+  formatMinutesTo24h,
 } from './utils';
 import EmployeeView from './components/EmployeeView';
 import AdminView from './components/AdminView';
@@ -533,14 +543,17 @@ export default function App() {
     email?: string,
     password?: string,
     dutyStartTime: string = '09:00',
-    dutyEndTime: string = '18:00'
+    dutyEndTime: string = '18:00',
+    designation?: string
   ) => {
     const safeName = name?.trim() || 'Staff Member';
     const isFull = employeeType === 'full-time';
+    const safeDesignation = designation?.trim() || (isFull ? 'Full-Time Staff' : 'Part-Time Staff');
     
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
       name: safeName,
+      designation: safeDesignation,
       email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
       password: password || 'password123',
       hourlyRate,
@@ -552,9 +565,8 @@ export default function App() {
       isApproved: true,
       employeeType,
       fixedSalary: isFull ? fixedSalary : 0,
-      // পার্ট-টাইমের জন্য টাইম ফিল্ডে এম্টি স্ট্রিং বা ডিফল্ট ভ্যালু দিতে হবে, কোনোভাবেই যেন undefined না হয়
-      dutyStartTime: isFull ? (dutyStartTime || '09:00') : '',
-      dutyEndTime: isFull ? (dutyEndTime || '18:00') : '',
+      dutyStartTime: dutyStartTime || '09:00',
+      dutyEndTime: dutyEndTime || '18:00',
     };
     setEmployees((prev) => [...prev, newEmp]);
     syncEmployeeToDb(newEmp).catch(console.error);
@@ -567,6 +579,7 @@ export default function App() {
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
       name: safeName,
+      designation: '',
       email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
       password: password || 'password123',
       hourlyRate: 0,
@@ -578,8 +591,8 @@ export default function App() {
       isApproved: false,
       employeeType: 'part-time',
       fixedSalary: 0,
-      dutyStartTime: '', // পার্ট-টাইমের ক্ষেত্রে ফাঁকা স্ট্রিং
-      dutyEndTime: '',   // পার্ট-টাইমের ক্ষেত্রে ফাঁকা স্ট্রিং
+      dutyStartTime: '09:00',
+      dutyEndTime: '18:00',
     };
     setEmployees((prev) => [...prev, newEmp]);
     syncEmployeeToDb(newEmp).catch(console.error);
@@ -596,23 +609,26 @@ export default function App() {
     employeeType: 'part-time' | 'full-time' = 'part-time',
     fixedSalary: number = 0,
     dutyStartTime: string = '09:00',
-    dutyEndTime: string = '18:00'
+    dutyEndTime: string = '18:00',
+    designation?: string
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) => {
         if (emp.id === id) {
           const warnings = welcomeMessage ? [welcomeMessage] : ['Welcome to your personal workspace! Your account has been approved and configured by the Manager. Log shifts and request advances here.'];
+          const safeDesignation = designation?.trim() || emp.designation || (employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff');
           return {
             ...emp,
+            designation: safeDesignation,
             hourlyRate,
             nightBonus,
             daysOff,
             warnings,
             isApproved: true,
             employeeType,
-            fixedSalary,
-            dutyStartTime: employeeType === 'full-time' ? dutyStartTime : undefined,
-            dutyEndTime: employeeType === 'full-time' ? dutyEndTime : undefined,
+            fixedSalary: employeeType === 'full-time' ? fixedSalary : 0,
+            dutyStartTime: dutyStartTime || '09:00',
+            dutyEndTime: dutyEndTime || '18:00',
           };
         }
         return emp;
@@ -645,6 +661,37 @@ export default function App() {
     });
   };
 
+  // 2c. Toggle Manager Lock/Unlock for Employee Editing 2+ Days Previous Attendance (Special Case)
+  const handleToggleAttendanceEditLock = (id: string, unlocked?: boolean) => {
+    setEmployees((prev) => {
+      const updated = prev.map((emp) => {
+        if (emp.id !== id) return emp;
+        const nextUnlocked = unlocked !== undefined ? unlocked : !emp.attendanceEditUnlocked;
+        const existingNotifs = emp.notifications || ensureEmployeeNotifications(emp);
+        const lockNotif: EmployeeNotification = {
+          id: `notif-att-lock-${Date.now()}`,
+          type: 'system',
+          title: nextUnlocked
+            ? 'Attendance Edit Unlocked by Manager (Special Case)'
+            : 'Attendance Edit Locked (Standard 2-Day Window)',
+          message: nextUnlocked
+            ? 'The Manager has unlocked your attendance edit access for special cases. You can now edit or delete 2 or more days previous attendance records.'
+            : 'The Manager has locked your attendance edit access back to the standard rule. You can now only edit or delete attendance up to 2 days before today.',
+          createdAt: new Date().toISOString(),
+          read: false,
+        };
+        return {
+          ...emp,
+          attendanceEditUnlocked: nextUnlocked,
+          notifications: [...existingNotifs, lockNotif],
+        };
+      });
+      const target = updated.find((emp) => emp.id === id);
+      if (target) syncEmployeeToDb(target).catch(console.error);
+      return updated;
+    });
+  };
+
   // 3. Update Rates
   const handleUpdateRates = (
     id: string,
@@ -654,19 +701,23 @@ export default function App() {
     employeeType: 'part-time' | 'full-time' = 'part-time',
     fixedSalary: number = 0,
     dutyStartTime: string = '09:00',
-    dutyEndTime: string = '18:00'
+    dutyEndTime: string = '18:00',
+    designation?: string
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) =>
         emp.id === id ? {
           ...emp,
+          designation: designation !== undefined
+            ? (designation.trim() || (employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'))
+            : (emp.designation || (employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')),
           hourlyRate,
           nightBonus,
           daysOff,
           employeeType,
-          fixedSalary,
-          dutyStartTime: employeeType === 'full-time' ? dutyStartTime : undefined,
-          dutyEndTime: employeeType === 'full-time' ? dutyEndTime : undefined,
+          fixedSalary: employeeType === 'full-time' ? fixedSalary : 0,
+          dutyStartTime: dutyStartTime || '09:00',
+          dutyEndTime: dutyEndTime || '18:00',
         } : emp
       );
       const target = updated.find((emp) => emp.id === id);
@@ -675,8 +726,24 @@ export default function App() {
     });
   };
 
-  // 4. Add Attendance Record
-  const handleAddAttendance = (employeeId: string, date: string, clockIn: string, clockOut: string) => {
+  // 4. Add Attendance Record (allows multiple shifts on the same day if times do not overlap or share boundary minute)
+  const handleAddAttendance = (
+    employeeId: string,
+    date: string,
+    clockIn: string,
+    clockOut: string
+  ): { success: boolean; message: string } => {
+    const sameDayShifts = attendances.filter(
+      (a) => a.employeeId === employeeId && a.date === date
+    );
+    const validation = validateSameDayShiftRange(sameDayShifts, clockIn, clockOut);
+    if (!validation.valid) {
+      return {
+        success: false,
+        message: validation.message || 'Same-day shift time conflict.',
+      };
+    }
+
     const shiftType = detectShiftType(clockIn, clockOut);
     const hoursWorked = calculateHoursWorked(clockIn, clockOut);
     const newAttendance: Attendance = {
@@ -688,13 +755,219 @@ export default function App() {
       shiftType,
       hoursWorked,
     };
-    setAttendances((prev) => [...prev, newAttendance]);
+    setAttendances((prev) => {
+      const currentSameDay = prev.filter(
+        (a) => a.employeeId === employeeId && a.date === date
+      );
+      if (!validateSameDayShiftRange(currentSameDay, clockIn, clockOut).valid) {
+        return prev;
+      }
+      return [...prev, newAttendance];
+    });
     syncAttendanceToDb(newAttendance).catch(console.error);
     syncAttendanceToApi(newAttendance).catch(() => {});
+
+    // Clear activeCheckIn only if it conflicts with this newly logged shift
+    setEmployees((prev) => {
+      let changed = false;
+      const updated = prev.map((emp) => {
+        if (emp.id === employeeId && emp.activeCheckIn && emp.activeCheckIn.date === date) {
+          const checkInConflict = !validateSameDayCheckInTime(
+            [...sameDayShifts, newAttendance],
+            emp.activeCheckIn.clockIn
+          ).valid;
+          if (checkInConflict) {
+            changed = true;
+            return { ...emp, activeCheckIn: null };
+          }
+        }
+        return emp;
+      });
+      if (changed) {
+        const target = updated.find((e) => e.id === employeeId);
+        if (target) syncEmployeeToDb(target).catch(console.error);
+      }
+      return changed ? updated : prev;
+    });
+
+    return {
+      success: true,
+      message: `Attendance for ${date} (${format24hTo12h(clockIn)} – ${format24hTo12h(clockOut)}) saved successfully.`,
+    };
   };
 
-  // 5. Edit Attendance Record
-  const handleEditAttendance = (id: string, date: string, clockIn: string, clockOut: string) => {
+  // 4b. Quick Check-In Button Handler
+  const handleCheckIn = (
+    employeeId: string,
+    customClockIn?: string
+  ): { success: boolean; message: string } => {
+    const todayStr = getLocalTodayDateStr();
+    const clockInTime = customClockIn || getCurrentTime24h();
+
+    const emp = employees.find((e) => e.id === employeeId);
+    if (!emp) {
+      return { success: false, message: 'Employee profile not found.' };
+    }
+    if (emp.status === 'suspended') {
+      return { success: false, message: 'Account is suspended. Check-in is disabled.' };
+    }
+    if (emp.activeCheckIn) {
+      return {
+        success: false,
+        message: `You are already checked in since ${format24hTo12h(emp.activeCheckIn.clockIn)} on ${emp.activeCheckIn.date}. Press Check Out to finish your shift.`,
+      };
+    }
+
+    const sameDayShifts = attendances.filter(
+      (a) => a.employeeId === employeeId && a.date === todayStr
+    );
+    const checkInValidation = validateSameDayCheckInTime(sameDayShifts, clockInTime);
+    if (!checkInValidation.valid) {
+      return {
+        success: false,
+        message:
+          checkInValidation.message ||
+          `Same-day time conflict: Next check-in must be at least 1 minute after your previous check-out.`,
+      };
+    }
+
+    const checkInSession = {
+      date: todayStr,
+      clockIn: clockInTime,
+      startedAt: new Date().toISOString(),
+    };
+
+    setEmployees((prev) => {
+      const updated = prev.map((e) =>
+        e.id === employeeId ? { ...e, activeCheckIn: checkInSession } : e
+      );
+      const target = updated.find((e) => e.id === employeeId);
+      if (target) syncEmployeeToDb(target).catch(console.error);
+      return updated;
+    });
+
+    return {
+      success: true,
+      message: `Checked in at ${format24hTo12h(clockInTime)} (${clockInTime}) on ${todayStr}. You are now counted in Currently Working Today! Press Check Out when your shift ends to auto-save attendance.`,
+    };
+  };
+
+  // 4c. Quick Check-Out Button Handler (automatically saves attendance & prevents same-day time overlap)
+  const handleCheckOut = (
+    employeeId: string,
+    customClockOut?: string
+  ): { success: boolean; message: string } => {
+    const emp = employees.find((e) => e.id === employeeId);
+    if (!emp || !emp.activeCheckIn) {
+      return {
+        success: false,
+        message: 'No active check-in found. Please press Check In first.',
+      };
+    }
+
+    const { date: checkInDate, clockIn } = emp.activeCheckIn;
+    let clockOutTime = customClockOut || getCurrentTime24h();
+
+    // If employee clicks Check In and Check Out within the exact same minute, advance clockOut by 1 minute so shift is valid
+    if (clockOutTime === clockIn) {
+      clockOutTime = formatMinutesTo24h(parseTimeToMinutes(clockIn) + 1);
+    }
+
+    const sameDayShifts = attendances.filter(
+      (a) => a.employeeId === employeeId && a.date === checkInDate
+    );
+    const rangeValidation = validateSameDayShiftRange(sameDayShifts, clockIn, clockOutTime);
+    if (!rangeValidation.valid) {
+      return {
+        success: false,
+        message: rangeValidation.message || 'Same-day shift time conflict.',
+      };
+    }
+
+    // Clear activeCheckIn on employee
+    setEmployees((prev) => {
+      const updated = prev.map((e) =>
+        e.id === employeeId ? { ...e, activeCheckIn: null } : e
+      );
+      const target = updated.find((e) => e.id === employeeId);
+      if (target) syncEmployeeToDb(target).catch(console.error);
+      return updated;
+    });
+
+    const shiftType = detectShiftType(clockIn, clockOutTime);
+    const hoursWorked = calculateHoursWorked(clockIn, clockOutTime);
+    const newAttendance: Attendance = {
+      id: `att-${Date.now()}`,
+      employeeId,
+      date: checkInDate,
+      clockIn,
+      clockOut: clockOutTime,
+      shiftType,
+      hoursWorked,
+    };
+
+    setAttendances((prev) => {
+      const currentSameDay = prev.filter(
+        (a) => a.employeeId === employeeId && a.date === checkInDate
+      );
+      if (!validateSameDayShiftRange(currentSameDay, clockIn, clockOutTime).valid) {
+        return prev;
+      }
+      return [...prev, newAttendance];
+    });
+    syncAttendanceToDb(newAttendance).catch(console.error);
+    syncAttendanceToApi(newAttendance).catch(() => {});
+
+    const nextAllowed = formatMinutesTo24h(parseTimeToMinutes(clockOutTime) + 1);
+
+    return {
+      success: true,
+      message: `Checked out at ${format24hTo12h(clockOutTime)} (${clockOutTime})! Attendance for ${checkInDate} (${format24hTo12h(clockIn)} – ${format24hTo12h(clockOutTime)}, ${hoursWorked} hrs) was automatically saved. Next check-in today allowed from ${format24hTo12h(nextAllowed)} (${nextAllowed}).`,
+    };
+  };
+
+  // 5. Edit Attendance Record (first checks Manager Lock/Unlock; if locked, enforces 2-day window for employees + no same-day time overlap)
+  const handleEditAttendance = (
+    id: string,
+    date: string,
+    clockIn: string,
+    clockOut: string
+  ): { success: boolean; message: string } => {
+    const existing = attendances.find((a) => a.id === id);
+    if (!existing) {
+      return { success: false, message: 'Attendance record not found.' };
+    }
+
+    const emp = employees.find((e) => e.id === existing.employeeId);
+
+    if (authUser?.role === 'employee') {
+      // First check if Manager unlocked attendance editing for this employee (special case for 2+ days previous attendance)
+      const isUnlockedByManager = emp?.attendanceEditUnlocked === true;
+      if (!canEmployeeEditAttendance(existing.date, isUnlockedByManager)) {
+        return {
+          success: false,
+          message: `Update locked by Manager: When locked, you can only edit attendance up to 2 days before (${getMinEditableDateStr()} to ${getLocalTodayDateStr()}). Request Manager unlock for special cases.`,
+        };
+      }
+      if (!canEmployeeEditAttendance(date, isUnlockedByManager)) {
+        return {
+          success: false,
+          message: `Invalid date while locked: You can only set attendance dates within the previous 2 days (${getMinEditableDateStr()} to ${getLocalTodayDateStr()}) unless unlocked by the Manager.`,
+        };
+      }
+    }
+
+    const sameDayOtherShifts = attendances.filter(
+      (a) => a.id !== id && a.employeeId === existing.employeeId && a.date === date
+    );
+    const rangeValidation = validateSameDayShiftRange(sameDayOtherShifts, clockIn, clockOut, id);
+    if (!rangeValidation.valid) {
+      return {
+        success: false,
+        message: rangeValidation.message || 'Same-day shift time conflict.',
+      };
+    }
+
     const shiftType = detectShiftType(clockIn, clockOut);
     const hoursWorked = calculateHoursWorked(clockIn, clockOut);
     setAttendances((prev) => {
@@ -707,6 +980,11 @@ export default function App() {
       if (target) syncAttendanceToDb(target).catch(console.error);
       return updated;
     });
+
+    return {
+      success: true,
+      message: `Attendance record for ${date} updated (${format24hTo12h(clockIn)} – ${format24hTo12h(clockOut)}).`,
+    };
   };
 
   // 5b. Toggle Late Status
@@ -719,10 +997,31 @@ export default function App() {
     });
   };
 
-  // 6. Delete Attendance Record
-  const handleDeleteAttendance = (id: string) => {
+  // 6. Delete Attendance Record (first checks Manager Lock/Unlock; if locked, enforces 2-day window for employees)
+  const handleDeleteAttendance = (id: string): { success: boolean; message: string } => {
+    const existing = attendances.find((a) => a.id === id);
+    if (!existing) {
+      return { success: false, message: 'Attendance record not found.' };
+    }
+
+    const emp = employees.find((e) => e.id === existing.employeeId);
+
+    if (authUser?.role === 'employee') {
+      const isUnlockedByManager = emp?.attendanceEditUnlocked === true;
+      if (!canEmployeeEditAttendance(existing.date, isUnlockedByManager)) {
+        return {
+          success: false,
+          message: `Delete locked by Manager: When locked, you can only delete attendance up to 2 days before (${getMinEditableDateStr()} to ${getLocalTodayDateStr()}). Request Manager unlock for special cases.`,
+        };
+      }
+    }
+
     setAttendances((prev) => prev.filter((a) => a.id !== id));
     deleteAttendanceFromDb(id).catch(console.error);
+    return {
+      success: true,
+      message: `Attendance record for ${existing.date} deleted.`,
+    };
   };
 
   // 7. Request Salary Advance
@@ -1315,6 +1614,8 @@ export default function App() {
                   onAddAttendance={handleAddAttendance}
                   onEditAttendance={handleEditAttendance}
                   onDeleteAttendance={handleDeleteAttendance}
+                  onCheckIn={handleCheckIn}
+                  onCheckOut={handleCheckOut}
                   onAddAdvanceRequest={handleAddAdvanceRequest}
                   onClearWarning={handleClearWarning}
                   onRegisterEmployee={handleRegisterEmployee}
@@ -1399,6 +1700,7 @@ export default function App() {
                 onResetToDefaults={handleResetToDefaults}
                 onToggleLate={handleToggleLate}
                 onToggleEmployeeStatus={handleToggleEmployeeStatus}
+                onToggleAttendanceEditLock={handleToggleAttendanceEditLock}
               />
             </motion.div>
           )}

@@ -144,7 +144,7 @@ export default function UserProfileModal({
     // Regular Employee
     if (matchedEmployee) {
       if (matchedEmployee.employeeType === 'full-time') {
-        designation = 'Full-Time Staff Specialist';
+        designation = matchedEmployee.designation?.trim() || 'Full-Time Staff Specialist';
         department = 'Operations & Shift Delivery';
         employmentType = 'Full-Time Salaried';
         const fixed = matchedEmployee.fixedSalary || 3500;
@@ -159,7 +159,7 @@ export default function UserProfileModal({
           daysOff: matchedEmployee.daysOff?.join(', ') || 'Saturday, Sunday',
         };
       } else {
-        designation = 'Part-Time Office Staff';
+        designation = matchedEmployee.designation?.trim() || 'Part-Time Office Staff';
         department = 'Shift Operations';
         employmentType = 'Part-Time Hourly';
         salaryDisplay = {
@@ -169,7 +169,7 @@ export default function UserProfileModal({
           dailyRate: 'Per Shift Duration',
           overtimeRate: `$${matchedEmployee.hourlyRate || 25}.00 / hour`,
           nightBonus: `+$${matchedEmployee.nightBonus || 40}.00 / shift`,
-          dutyHours: 'Shift-based / Flexible',
+          dutyHours: `${matchedEmployee.dutyStartTime || '09:00'} - ${matchedEmployee.dutyEndTime || '18:00'} (For OT Only)`,
           daysOff: matchedEmployee.daysOff?.join(', ') || 'None scheduled',
         };
       }
