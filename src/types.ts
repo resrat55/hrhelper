@@ -74,6 +74,8 @@ export interface Employee {
   fixedSalary?: number; // fixed monthly salary for full-time employee
   dutyStartTime?: string; // fixed duty start time e.g. "09:00" (for part-time: used only for calculating overtime)
   dutyEndTime?: string; // fixed duty end time e.g. "18:00" (for part-time: used only for calculating overtime)
+  breakTimeMinutes?: number; // Break time in minutes set by manager for part-time (default: 60)
+  assignedShiftType?: ShiftType; // Assigned shift type (e.g. 'Day'); break time is deducted only from shifts matching this type
   attendanceEditUnlocked?: boolean; // Manager lock/unlock: false/undefined = Locked (can only edit 2 days previous attendance), true = Unlocked (special case: can edit 2+ days previous attendance)
   status?: 'active' | 'suspended'; // 'active' (running) or 'suspended' staff
   activeCheckIn?: {

@@ -31,12 +31,14 @@ import {
   LogOut,
   Lock,
   Unlock,
+  Coffee,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, EmployeeNotification, AuthUser, DirectMessage, MessageCategory } from '../types';
 import MessagingCenter from './MessagingCenter';
 import {
   detectShiftType,
   calculateHoursWorked,
+  calculateShiftBreakAndPaidHours,
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
   formatCurrency,
@@ -858,6 +860,14 @@ export default function EmployeeView({
                   </span>
                 )}
               </div>
+              {employee.employeeType === 'part-time' && stats.totalBreakHours > 0 && (
+                <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-amber-900 bg-amber-50/70 px-2 py-1 rounded-lg border border-amber-200 font-bold">
+                  <span className="flex items-center gap-1">
+                    <Coffee className="w-3.5 h-3.5 text-amber-600" /> Break Deducted:
+                  </span>
+                  <span>-{stats.totalBreakHours}h ({stats.rawTotalHours}h raw &rarr; {stats.totalHours}h paid)</span>
+                </div>
+              )}
             </div>
 
             {/* Card 3: Gross Salary Earned */}
@@ -874,7 +884,7 @@ export default function EmployeeView({
                 {employee.employeeType === 'full-time' ? (
                   <span>Fixed Base (${employee.fixedSalary}) + OT (${stats.overtimePay}) + Night (${stats.nightBonusTotal})</span>
                 ) : (
-                  <span>(Hours × Rate) + {stats.nightShiftsCount} Night bonus(es)</span>
+                  <span>Paid Hours ({stats.totalHours} hrs &times; ${employee.hourlyRate}) without break + {stats.nightShiftsCount} Night bonus(es)</span>
                 )}
               </p>
             </div>
@@ -984,6 +994,91 @@ export default function EmployeeView({
                   </div>
                   <p className="text-[10px] text-slate-400 font-medium">
                     Protected monthly rate before overtime and bonuses.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Part-Time Shift & Break Time Policy Banner */}
+          {employee.employeeType === 'part-time' && (
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3" id="part-time-shift-break-banner">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 bg-indigo-50 text-indigo-700 rounded-xl border border-indigo-100">
+                    <Coffee className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-sm">Part-Time Shift & Break Time Configuration</h4>
+                    <p className="text-xs text-slate-500">
+                      Configured by Manager on approval • Break time deducted exclusively for assigned {stats.assignedShiftType || 'Day'} shifts
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`px-2.5 py-1 text-xs font-bold rounded-lg flex items-center gap-1.5 border ${
+                    (stats.assignedShiftType || 'Day') === 'Day'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-purple-50 text-purple-800 border-purple-200'
+                  }`}>
+                    {(stats.assignedShiftType || 'Day') === 'Day' ? <Sun className="w-3.5 h-3.5 text-amber-600" /> : <Moon className="w-3.5 h-3.5 text-purple-600" />}
+                    Assigned: {stats.assignedShiftType || 'Day'} Shift
+                  </span>
+                  <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 text-xs font-bold rounded-lg flex items-center gap-1.5">
+                    <Coffee className="w-3.5 h-3.5 text-indigo-600" />
+                    Break: {Math.floor((stats.breakTimeMinutes ?? 60) / 60)}h {(stats.breakTimeMinutes ?? 60) % 60}m ({stats.breakTimeMinutes ?? 60} min)
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
+                {/* 1: Assigned Shift */}
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Manager-Assigned Shift</div>
+                  <div className="text-base font-extrabold text-slate-800 flex items-center gap-1.5">
+                    {(stats.assignedShiftType || 'Day') === 'Day' ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-purple-600" />}
+                    {stats.assignedShiftType || 'Day'} Shift
+                  </div>
+                  <p className="text-[10px] text-slate-400 font-medium">
+                    Break time deduction applies strictly when logging this shift type.
+                  </p>
+                </div>
+
+                {/* 2: Configured Break Time */}
+                <div className="p-3.5 bg-indigo-50/60 rounded-xl border border-indigo-200/80 space-y-1">
+                  <div className="flex justify-between items-center text-[11px] font-bold text-indigo-700 uppercase tracking-wider">
+                    <span>Configured Break Time</span>
+                    <span className="text-xs font-extrabold text-indigo-800">
+                      {Math.floor((stats.breakTimeMinutes ?? 60) / 60)}h {(stats.breakTimeMinutes ?? 60) % 60}m
+                    </span>
+                  </div>
+                  <div className="text-sm font-extrabold text-indigo-950">
+                    {stats.totalBreakHours > 0 ? `-${stats.totalBreakHours} hrs deducted this month` : 'Deducted only on assigned shift'}
+                  </div>
+                  <p className="text-[10px] text-indigo-800/80 font-medium">
+                    Default 1 hour; customizable in hours/minutes by Manager.
+                  </p>
+                </div>
+
+                {/* 3: Payroll Calculation Rule */}
+                <div className="p-3.5 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-1">
+                  <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">Payroll Calculation Rule</div>
+                  <div className="text-xs font-bold text-amber-950 leading-snug">
+                    Salary calculated without break time
+                  </div>
+                  <p className="text-[10px] text-amber-900/80 font-medium">
+                    e.g. 10:00 AM – 7:00 PM (9 hrs raw) &minus; 1 hr break = <strong>8 paid hours</strong>.
+                  </p>
+                </div>
+
+                {/* 4: Off-Schedule Protection */}
+                <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200/80 space-y-1">
+                  <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Opposite Shift Protection</div>
+                  <div className="text-xs font-bold text-emerald-950 leading-snug">
+                    0 hrs deducted on {(stats.assignedShiftType || 'Day') === 'Day' ? 'Night' : 'Day'} shifts
+                  </div>
+                  <p className="text-[10px] text-emerald-800/80 font-medium">
+                    If you work {(stats.assignedShiftType || 'Day') === 'Day' ? 'Night (e.g. 9 PM – 3 AM)' : 'Day'}, full raw hours are paid without break deduction.
                   </p>
                 </div>
               </div>
@@ -1349,6 +1444,9 @@ export default function EmployeeView({
                         const ftMetrics = employee.employeeType === 'full-time'
                           ? shiftMetrics
                           : null;
+                        const breakInfo = employee.employeeType === 'part-time'
+                          ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, employee)
+                          : null;
                         const isWithin2Days = isAttendanceWithinEditableWindow(att.date, todayStr);
                         // First check manager lock or unlock; if locked, only allow 2 days before
                         const canModify = canEmployeeEditAttendance(att.date, isEditUnlockedByManager, todayStr);
@@ -1422,8 +1520,24 @@ export default function EmployeeView({
                                 </span>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-center font-bold text-slate-800 text-xs">
-                              {att.hoursWorked} <span className="text-slate-400 font-normal text-[10px]">hrs</span>
+                            <td className="py-3.5 px-4 text-center">
+                              {breakInfo ? (
+                                breakInfo.breakApplied ? (
+                                  <div>
+                                    <span className="font-bold text-slate-800 text-xs block">{breakInfo.paidHours} hrs</span>
+                                    <span className="text-[10px] text-amber-800 bg-amber-50 px-1 py-0.5 rounded border border-amber-200 font-bold inline-flex items-center gap-0.5 mt-0.5">
+                                      <Coffee className="w-2.5 h-2.5 text-amber-600" /> -{breakInfo.breakDeductedHours}h break
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <span className="font-bold text-slate-800 text-xs block">{breakInfo.paidHours} hrs</span>
+                                    <span className="text-[9px] text-slate-400 block mt-0.5">0h break ({breakInfo.shiftType})</span>
+                                  </div>
+                                )
+                              ) : (
+                                <span className="font-bold text-slate-800 text-xs">{att.hoursWorked} hrs</span>
+                              )}
                             </td>
                             <td className="py-3.5 px-4 text-right">
                               {ftMetrics ? (
@@ -1447,8 +1561,13 @@ export default function EmployeeView({
                               ) : (
                                 <div>
                                   <span className="font-bold text-slate-800 text-xs block">
-                                    ${Math.round((att.hoursWorked * employee.hourlyRate + (att.shiftType === 'Night' ? employee.nightBonus : 0)) * 100) / 100}
+                                    ${Math.round(((breakInfo ? breakInfo.paidHours : att.hoursWorked) * employee.hourlyRate + (att.shiftType === 'Night' ? employee.nightBonus : 0)) * 100) / 100}
                                   </span>
+                                  {breakInfo?.breakApplied ? (
+                                    <span className="text-[10px] text-amber-700 font-medium block">
+                                      without {breakInfo.breakDeductedHours}h break
+                                    </span>
+                                  ) : null}
                                   {att.shiftType === 'Night' && (
                                     <span className="text-[10px] text-purple-600 font-medium block">
                                       incl. ${employee.nightBonus} Night Bonus

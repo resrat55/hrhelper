@@ -21,11 +21,13 @@ import {
   Sun,
   Check,
   Filter,
+  Coffee,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AssignedManager, AssignedBoss } from '../types';
 import {
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
+  calculateShiftBreakAndPaidHours,
   detectAutoAbsences,
   formatCurrency,
   formatAdvanceDateTime,
@@ -246,25 +248,32 @@ export default function ReportsCenter({
 
     return targetEmployeeRow.shifts.map((att) => {
       const metrics = calculateFullTimeShiftMetrics(att, emp);
+      const breakInfo =
+        emp.employeeType === 'part-time'
+          ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, emp)
+          : null;
+      const effectivePaidHours = breakInfo ? breakInfo.paidHours : att.hoursWorked;
       const regHours = Math.max(
         0,
-        Math.round((att.hoursWorked - metrics.overtimeHours) * 100) / 100
+        Math.round((effectivePaidHours - metrics.overtimeHours) * 100) / 100
       );
       const shiftEarned =
         emp.employeeType === 'full-time'
           ? metrics.totalAdditionalPay
           : Math.round(
-              (att.hoursWorked * emp.hourlyRate +
+              (effectivePaidHours * emp.hourlyRate +
                 ((att.shiftType || '').toLowerCase() === 'night' ? emp.nightBonus : 0)) *
                 100
             ) / 100;
 
-      runningHours = Math.round((runningHours + att.hoursWorked) * 100) / 100;
+      runningHours = Math.round((runningHours + effectivePaidHours) * 100) / 100;
       runningEarnings = Math.round((runningEarnings + shiftEarned) * 100) / 100;
 
       return {
         attendance: att,
         metrics,
+        breakInfo,
+        effectivePaidHours,
         regHours,
         shiftEarned,
         cumulativeHours: runningHours,
@@ -870,17 +879,17 @@ export default function ReportsCenter({
       ctx.fillStyle = '#475569';
       ctx.font = '12px sans-serif';
       ctx.fillText(
-        `Designation: ${emp.designation || (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}   |   Type: ${emp.employeeType === 'full-time' ? 'Full-Time' : 'Part-Time'}   |   Fixed Attendance / OT Window: ${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}`,
+        `Designation: ${emp.designation || (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}   |   Type: ${emp.employeeType === 'full-time' ? 'Full-Time' : 'Part-Time'}${emp.employeeType === 'part-time' ? `   |   Assigned Shift: ${emp.assignedShiftType || 'Day'}   |   Break: ${Math.floor((emp.breakTimeMinutes ?? 60) / 60)}h ${(emp.breakTimeMinutes ?? 60) % 60}m (-${sum.totalBreakHours}h ded)` : ''}`,
         52,
         684
       );
       ctx.fillText(
-        `Hourly / OT Rate: $${emp.hourlyRate}/hr   |   Night Bonus: $${emp.nightBonus}/shift   |   Days Off: ${(emp.daysOff || []).join(', ')}`,
+        `Fixed Attendance / OT Window: ${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}   |   Rate: $${emp.hourlyRate}/hr   |   Night Bonus: $${emp.nightBonus}/shift   |   Days Off: ${(emp.daysOff || []).join(', ')}`,
         52,
         712
       );
       ctx.fillText(
-        `Gross Salary: $${sum.grossSalary.toFixed(2)}   |   Approved Advances: -$${sum.approvedAdvances.toFixed(2)}   |   Final Net Payable: ${formatCurrency(sum.netSalary)}`,
+        `Gross Salary: $${sum.grossSalary.toFixed(2)} (Paid Hours: ${sum.totalHours}h)   |   Approved Advances: -$${sum.approvedAdvances.toFixed(2)}   |   Final Net Payable: ${formatCurrency(sum.netSalary)}`,
         52,
         740
       );
@@ -1927,7 +1936,7 @@ export default function ReportsCenter({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
-                      {singleEmployeeDetailedShifts.map(({ attendance: att, metrics, regHours }) => (
+                      {singleEmployeeDetailedShifts.map(({ attendance: att, metrics, regHours, breakInfo, effectivePaidHours }) => (
                         <tr key={att.id} className="hover:bg-slate-50/80">
                           <td className="py-3 px-4 font-bold text-slate-900">{att.date}</td>
                           <td className="py-3 px-4 font-sans font-semibold text-slate-700 capitalize">
@@ -1941,7 +1950,16 @@ export default function ReportsCenter({
                             {metrics.overtimeHours > 0 ? `+${metrics.overtimeHours}h` : '0h'}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-slate-900">
-                            {att.hoursWorked}h
+                            {breakInfo?.breakApplied ? (
+                              <div>
+                                <span>{effectivePaidHours}h paid</span>
+                                <span className="text-[10px] text-amber-800 font-semibold block">
+                                  (-{breakInfo.breakDeductedHours}h break)
+                                </span>
+                              </div>
+                            ) : (
+                              `${att.hoursWorked}h`
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-emerald-700">
                             +${metrics.overtimePay.toFixed(2)}

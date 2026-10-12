@@ -10,7 +10,7 @@ import {
   User,
   ShieldCheck,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
@@ -544,11 +544,14 @@ export default function App() {
     password?: string,
     dutyStartTime: string = '09:00',
     dutyEndTime: string = '18:00',
-    designation?: string
+    designation?: string,
+    breakTimeMinutes: number = 60,
+    assignedShiftType?: ShiftType
   ) => {
     const safeName = name?.trim() || 'Staff Member';
     const isFull = employeeType === 'full-time';
     const safeDesignation = designation?.trim() || (isFull ? 'Full-Time Staff' : 'Part-Time Staff');
+    const computedAssignedShift = assignedShiftType || detectShiftType(dutyStartTime || '09:00', dutyEndTime || '18:00');
     
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
@@ -567,6 +570,8 @@ export default function App() {
       fixedSalary: isFull ? fixedSalary : 0,
       dutyStartTime: dutyStartTime || '09:00',
       dutyEndTime: dutyEndTime || '18:00',
+      breakTimeMinutes: typeof breakTimeMinutes === 'number' ? breakTimeMinutes : 60,
+      assignedShiftType: computedAssignedShift,
     };
     setEmployees((prev) => [...prev, newEmp]);
     syncEmployeeToDb(newEmp).catch(console.error);
@@ -593,6 +598,8 @@ export default function App() {
       fixedSalary: 0,
       dutyStartTime: '09:00',
       dutyEndTime: '18:00',
+      breakTimeMinutes: 60,
+      assignedShiftType: 'Day',
     };
     setEmployees((prev) => [...prev, newEmp]);
     syncEmployeeToDb(newEmp).catch(console.error);
@@ -610,13 +617,17 @@ export default function App() {
     fixedSalary: number = 0,
     dutyStartTime: string = '09:00',
     dutyEndTime: string = '18:00',
-    designation?: string
+    designation?: string,
+    breakTimeMinutes: number = 60,
+    assignedShiftType?: ShiftType
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) => {
         if (emp.id === id) {
           const warnings = welcomeMessage ? [welcomeMessage] : ['Welcome to your personal workspace! Your account has been approved and configured by the Manager. Log shifts and request advances here.'];
           const safeDesignation = designation?.trim() || emp.designation || (employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff');
+          const computedAssignedShift = assignedShiftType || emp.assignedShiftType || detectShiftType(dutyStartTime || '09:00', dutyEndTime || '18:00');
+          const finalBreakMins = typeof breakTimeMinutes === 'number' ? breakTimeMinutes : (emp.breakTimeMinutes ?? 60);
           return {
             ...emp,
             designation: safeDesignation,
@@ -629,6 +640,8 @@ export default function App() {
             fixedSalary: employeeType === 'full-time' ? fixedSalary : 0,
             dutyStartTime: dutyStartTime || '09:00',
             dutyEndTime: dutyEndTime || '18:00',
+            breakTimeMinutes: finalBreakMins,
+            assignedShiftType: computedAssignedShift,
           };
         }
         return emp;
@@ -692,7 +705,7 @@ export default function App() {
     });
   };
 
-  // 3. Update Rates
+  // 3. Update Rates & Schedule (Configures hourly rates, shift type, break time, and duty hours)
   const handleUpdateRates = (
     id: string,
     hourlyRate: number,
@@ -702,11 +715,16 @@ export default function App() {
     fixedSalary: number = 0,
     dutyStartTime: string = '09:00',
     dutyEndTime: string = '18:00',
-    designation?: string
+    designation?: string,
+    breakTimeMinutes?: number,
+    assignedShiftType?: ShiftType
   ) => {
     setEmployees((prev) => {
-      const updated = prev.map((emp) =>
-        emp.id === id ? {
+      const updated = prev.map((emp) => {
+        if (emp.id !== id) return emp;
+        const computedAssignedShift = assignedShiftType || emp.assignedShiftType || detectShiftType(dutyStartTime || '09:00', dutyEndTime || '18:00');
+        const finalBreakMins = typeof breakTimeMinutes === 'number' ? breakTimeMinutes : (emp.breakTimeMinutes ?? 60);
+        return {
           ...emp,
           designation: designation !== undefined
             ? (designation.trim() || (employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'))
@@ -718,8 +736,10 @@ export default function App() {
           fixedSalary: employeeType === 'full-time' ? fixedSalary : 0,
           dutyStartTime: dutyStartTime || '09:00',
           dutyEndTime: dutyEndTime || '18:00',
-        } : emp
-      );
+          breakTimeMinutes: finalBreakMins,
+          assignedShiftType: computedAssignedShift,
+        };
+      });
       const target = updated.find((emp) => emp.id === id);
       if (target) syncEmployeeToDb(target).catch(console.error);
       return updated;

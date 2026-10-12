@@ -157,6 +157,68 @@ export interface FullTimeShiftMetrics {
   overtimePay: number; // Overtime pay: overtimeHours * employee.hourlyRate
   nightBonusPay: number; // Night bonus pay: isNightBonus ? employee.nightBonus : 0
   totalAdditionalPay: number; // Combined overtime + night bonus (e.g. 8 * $30 + $40 = $280)
+  // Part-time break time metrics
+  breakDeductedHours?: number; // Break hours deducted for this shift (e.g. 1.0 hr)
+  paidHours?: number; // Net paid hours after break deduction
+  breakApplied?: boolean; // Whether break time was deducted (only when matching assigned shift)
+}
+
+// Calculate break deduction and net paid hours for an attendance record:
+// Rule: Break time is ONLY deducted for part-time employees when the shift matches the manager's assigned shift type.
+// If the employee works an off-schedule shift (e.g., night shift when day shift was assigned), break time is NOT deducted.
+export function calculateShiftBreakAndPaidHours(
+  clockIn: string,
+  clockOut: string,
+  employee: Employee
+): {
+  rawHours: number;
+  breakDeductedHours: number;
+  paidHours: number;
+  breakApplied: boolean;
+  assignedShiftType: ShiftType;
+  shiftType: ShiftType;
+} {
+  const rawHours = calculateHoursWorked(clockIn, clockOut);
+  const shiftType = detectShiftType(clockIn, clockOut);
+  const assignedShiftType = employee.assignedShiftType || detectShiftType(employee.dutyStartTime || '09:00', employee.dutyEndTime || '18:00');
+
+  const isPartTime = (employee.employeeType || 'part-time') === 'part-time';
+  if (!isPartTime) {
+    return {
+      rawHours,
+      breakDeductedHours: 0,
+      paidHours: rawHours,
+      breakApplied: false,
+      assignedShiftType,
+      shiftType,
+    };
+  }
+
+  // Break time applies ONLY if the shift matches the manager's assigned shift type
+  const breakMinutes = typeof employee.breakTimeMinutes === 'number' ? employee.breakTimeMinutes : 60;
+  const breakHours = Math.max(0, breakMinutes / 60);
+
+  if (shiftType === assignedShiftType && breakHours > 0) {
+    const breakDeductedHours = Math.round(Math.min(rawHours, breakHours) * 100) / 100;
+    const paidHours = Math.round(Math.max(0, rawHours - breakHours) * 100) / 100;
+    return {
+      rawHours,
+      breakDeductedHours,
+      paidHours,
+      breakApplied: breakDeductedHours > 0,
+      assignedShiftType,
+      shiftType,
+    };
+  }
+
+  return {
+    rawHours,
+    breakDeductedHours: 0,
+    paidHours: rawHours,
+    breakApplied: false,
+    assignedShiftType,
+    shiftType,
+  };
 }
 
 // Calculate full-time shift metrics: late enter, early leave, overtime, and night bonus
@@ -253,6 +315,9 @@ export function calculateFullTimeShiftMetrics(
   const nightBonusPay = isNight ? (employee.nightBonus || 0) : 0;
   const totalAdditionalPay = Math.round((overtimePay + nightBonusPay) * 100) / 100;
 
+  // For part-time, also calculate break deduction metrics
+  const breakInfo = isPartTime ? calculateShiftBreakAndPaidHours(clockIn, clockOutVal, employee) : undefined;
+
   return {
     dutyStartTime: dutyStartStr,
     dutyEndTime: dutyEndStr,
@@ -265,6 +330,9 @@ export function calculateFullTimeShiftMetrics(
     overtimePay,
     nightBonusPay,
     totalAdditionalPay,
+    breakDeductedHours: breakInfo?.breakDeductedHours,
+    paidHours: breakInfo?.paidHours,
+    breakApplied: breakInfo?.breakApplied,
   };
 }
 
@@ -303,7 +371,11 @@ export const INITIAL_ADVANCES: AdvanceRequest[] = [];
 export const INITIAL_DIRECT_MESSAGES: DirectMessage[] = [];
 
 export interface EmployeeSalarySummary {
-  totalHours: number;
+  totalHours: number; // Net paid hours for payroll calculation
+  rawTotalHours: number; // Raw shift duration hours before break deduction
+  totalBreakHours: number; // Total break hours deducted (for matching assigned shifts)
+  breakTimeMinutes: number; // Configured break time per shift in minutes (default: 60)
+  assignedShiftType: ShiftType; // Assigned shift type for break deduction ('Day' | 'Night')
   dayHours: number;
   nightHours: number;
   dayShiftsCount: number;
@@ -348,6 +420,8 @@ export function calculateEmployeeSalary(
   const empAdvances = advances.filter((ad) => ad.employeeId === employee.id);
 
   let totalHours = 0;
+  let rawTotalHours = 0;
+  let totalBreakHours = 0;
   let dayHours = 0;
   let nightHours = 0;
   let dayShiftsCount = 0;
@@ -361,19 +435,23 @@ export function calculateEmployeeSalary(
   const empType = employee.employeeType || 'part-time';
   const dutyStart = employee.dutyStartTime || '09:00';
   const dutyEnd = employee.dutyEndTime || '18:00';
+  const assignedShiftType = employee.assignedShiftType || detectShiftType(dutyStart, dutyEnd);
+  const breakTimeMinutes = typeof employee.breakTimeMinutes === 'number' ? employee.breakTimeMinutes : 60;
 
   empAttendances.forEach((att) => {
-    totalHours += att.hoursWorked;
     const isNight = detectShiftType(att.clockIn, att.clockOut) === 'Night';
-    if (isNight) {
-      nightShiftsCount++;
-      nightHours += att.hoursWorked;
-    } else {
-      dayShiftsCount++;
-      dayHours += att.hoursWorked;
-    }
+    rawTotalHours += att.hoursWorked;
 
     if (empType === 'full-time') {
+      totalHours += att.hoursWorked;
+      if (isNight) {
+        nightShiftsCount++;
+        nightHours += att.hoursWorked;
+      } else {
+        dayShiftsCount++;
+        dayHours += att.hoursWorked;
+      }
+
       const metrics = calculateFullTimeShiftMetrics(employee, att.clockIn, att.clockOut, att.date);
       overtimeHours += metrics.overtimeHours;
       totalUnworkedHours += metrics.unworkedHours;
@@ -383,7 +461,20 @@ export function calculateEmployeeSalary(
         unworkedShiftsCount++;
       }
     } else {
-      // Part-time employee: fixed attendance time is used ONLY for calculating overtime
+      // Part-time employee: calculate break deduction for manager-assigned shift
+      const breakInfo = calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, employee);
+      totalHours += breakInfo.paidHours;
+      totalBreakHours += breakInfo.breakDeductedHours;
+
+      if (isNight) {
+        nightShiftsCount++;
+        nightHours += breakInfo.paidHours;
+      } else {
+        dayShiftsCount++;
+        dayHours += breakInfo.paidHours;
+      }
+
+      // fixed attendance time is used ONLY for calculating overtime
       const metrics = calculateFullTimeShiftMetrics(employee, att.clockIn, att.clockOut, att.date);
       overtimeHours += metrics.overtimeHours;
     }
@@ -404,7 +495,8 @@ export function calculateEmployeeSalary(
   } else {
     overtimePay = Math.round(overtimeHours * employee.hourlyRate * 100) / 100;
     nightBonusTotal = nightShiftsCount * employee.nightBonus;
-    grossSalary = totalHours * employee.hourlyRate + nightBonusTotal;
+    // For part-time, payroll calculates salary without breaktime (totalHours = total paid hours after break deduction)
+    grossSalary = Math.round((totalHours * employee.hourlyRate + nightBonusTotal) * 100) / 100;
   }
 
   // Approved advances decrease net/running salary
@@ -426,6 +518,10 @@ export function calculateEmployeeSalary(
 
   return {
     totalHours: Math.round(totalHours * 100) / 100,
+    rawTotalHours: Math.round(rawTotalHours * 100) / 100,
+    totalBreakHours: Math.round(totalBreakHours * 100) / 100,
+    breakTimeMinutes,
+    assignedShiftType,
     dayHours: Math.round(dayHours * 100) / 100,
     nightHours: Math.round(nightHours * 100) / 100,
     dayShiftsCount,

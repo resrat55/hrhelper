@@ -188,11 +188,13 @@ function calculateEmployeeSalary(
   const nightBonus = emp.nightBonus || 40;
   const monthlySalary = emp.monthlySalary || 4000;
 
+  let paidTotalHours = 0;
   empAtts.forEach((att) => {
     const hours = calculateHoursWorked(att.clockIn, att.clockOut);
     totalHours += hours;
 
     if (isFullTime) {
+      paidTotalHours += hours;
       const metrics = calculateFullTimeShiftMetrics(emp, att.clockIn, att.clockOut, att.date);
       overtimeHours += metrics.overtimeHours;
       overtimePay += metrics.overtimePay;
@@ -204,16 +206,24 @@ function calculateEmployeeSalary(
       }
     } else {
       const shift = detectShiftType(att.clockIn, att.clockOut);
+      const assignedShift = (emp as any).assignedShiftType || detectShiftType((emp as any).dutyStartTime || '09:00', (emp as any).dutyEndTime || '18:00');
+      const breakMins = typeof (emp as any).breakTimeMinutes === 'number' ? (emp as any).breakTimeMinutes : 60;
+      const breakHours = Math.max(0, breakMins / 60);
+      let paidHours = hours;
+      if (shift === assignedShift && breakHours > 0) {
+        paidHours = Math.max(0, hours - breakHours);
+      }
+      paidTotalHours += paidHours;
       if (shift === 'Night') {
-        nightHours += hours;
+        nightHours += paidHours;
         nightBonusesTotal += nightBonus;
       } else {
-        dayHours += hours;
+        dayHours += paidHours;
       }
     }
   });
 
-  const regularPay = isFullTime ? monthlySalary : Math.round(totalHours * hourlyRate * 100) / 100;
+  const regularPay = isFullTime ? monthlySalary : Math.round(paidTotalHours * hourlyRate * 100) / 100;
   const dayPay = Math.round(dayHours * hourlyRate * 100) / 100;
   const nightPay = Math.round((nightHours * hourlyRate + nightBonusesTotal) * 100) / 100;
   const grossSalary = isFullTime
