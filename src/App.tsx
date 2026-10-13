@@ -546,7 +546,9 @@ export default function App() {
     dutyEndTime: string = '18:00',
     designation?: string,
     breakTimeMinutes: number = 60,
-    assignedShiftType?: ShiftType
+    assignedShiftType?: ShiftType,
+    breakStartTime?: string,
+    breakEndTime?: string
   ) => {
     const safeName = name?.trim() || 'Staff Member';
     const isFull = employeeType === 'full-time';
@@ -571,6 +573,8 @@ export default function App() {
       dutyStartTime: dutyStartTime || '09:00',
       dutyEndTime: dutyEndTime || '18:00',
       breakTimeMinutes: typeof breakTimeMinutes === 'number' ? breakTimeMinutes : 60,
+      breakStartTime: breakStartTime || undefined,
+      breakEndTime: breakEndTime || undefined,
       assignedShiftType: computedAssignedShift,
     };
     setEmployees((prev) => [...prev, newEmp]);
@@ -619,7 +623,9 @@ export default function App() {
     dutyEndTime: string = '18:00',
     designation?: string,
     breakTimeMinutes: number = 60,
-    assignedShiftType?: ShiftType
+    assignedShiftType?: ShiftType,
+    breakStartTime?: string,
+    breakEndTime?: string
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) => {
@@ -641,6 +647,8 @@ export default function App() {
             dutyStartTime: dutyStartTime || '09:00',
             dutyEndTime: dutyEndTime || '18:00',
             breakTimeMinutes: finalBreakMins,
+            breakStartTime: breakStartTime || emp.breakStartTime || undefined,
+            breakEndTime: breakEndTime || emp.breakEndTime || undefined,
             assignedShiftType: computedAssignedShift,
           };
         }
@@ -717,7 +725,9 @@ export default function App() {
     dutyEndTime: string = '18:00',
     designation?: string,
     breakTimeMinutes?: number,
-    assignedShiftType?: ShiftType
+    assignedShiftType?: ShiftType,
+    breakStartTime?: string,
+    breakEndTime?: string
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) => {
@@ -737,6 +747,8 @@ export default function App() {
           dutyStartTime: dutyStartTime || '09:00',
           dutyEndTime: dutyEndTime || '18:00',
           breakTimeMinutes: finalBreakMins,
+          breakStartTime: breakStartTime !== undefined ? breakStartTime : emp.breakStartTime,
+          breakEndTime: breakEndTime !== undefined ? breakEndTime : emp.breakEndTime,
           assignedShiftType: computedAssignedShift,
         };
       });

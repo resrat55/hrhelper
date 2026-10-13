@@ -1060,25 +1060,25 @@ export default function EmployeeView({
                   </p>
                 </div>
 
-                {/* 3: Payroll Calculation Rule */}
+                {/* 3: Scheduled Shift Coverage */}
                 <div className="p-3.5 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-1">
-                  <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">Payroll Calculation Rule</div>
+                  <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">Scheduled Shift Coverage</div>
                   <div className="text-xs font-bold text-amber-950 leading-snug">
-                    Salary calculated without break time
+                    Break deducted during set shift
                   </div>
                   <p className="text-[10px] text-amber-900/80 font-medium">
-                    e.g. 10:00 AM – 7:00 PM (9 hrs raw) &minus; 1 hr break = <strong>8 paid hours</strong>.
+                    Working between set shift (e.g. 1 PM &ndash; 10 PM) or day & night (1 PM &ndash; 3 AM) or early check-in (9 AM): <strong>break time is deducted</strong>.
                   </p>
                 </div>
 
-                {/* 4: Off-Schedule Protection */}
+                {/* 4: Early Noon Departure & Off-Schedule Protection */}
                 <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200/80 space-y-1">
-                  <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Opposite Shift Protection</div>
+                  <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Noon & Off-Schedule Protection</div>
                   <div className="text-xs font-bold text-emerald-950 leading-snug">
-                    0 hrs deducted on {(stats.assignedShiftType || 'Day') === 'Day' ? 'Night' : 'Day'} shifts
+                    0 hrs deducted if leaving at 1 PM or off-schedule
                   </div>
                   <p className="text-[10px] text-emerald-800/80 font-medium">
-                    If you work {(stats.assignedShiftType || 'Day') === 'Day' ? 'Night (e.g. 9 PM – 3 AM)' : 'Day'}, full raw hours are paid without break deduction.
+                    Leaving at 1 PM before noon break (12 PM &ndash; 2 PM) or working off-schedule night shift (9 PM &ndash; 3 AM): <strong>0 hrs break deducted</strong>.
                   </p>
                 </div>
               </div>

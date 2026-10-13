@@ -160,12 +160,98 @@ export interface FullTimeShiftMetrics {
   // Part-time break time metrics
   breakDeductedHours?: number; // Break hours deducted for this shift (e.g. 1.0 hr)
   paidHours?: number; // Net paid hours after break deduction
-  breakApplied?: boolean; // Whether break time was deducted (only when matching assigned shift)
+  breakApplied?: boolean; // Whether break time was deducted
+  breakReason?: string; // Reason or description of break calculation
+  breakWindowStart?: string;
+  breakWindowEnd?: string;
 }
 
-// Calculate break deduction and net paid hours for an attendance record:
-// Rule: Break time is ONLY deducted for part-time employees when the shift matches the manager's assigned shift type.
-// If the employee works an off-schedule shift (e.g., night shift when day shift was assigned), break time is NOT deducted.
+// Get active break period window for an employee (defaults to 12:00 PM – 2:00 PM for day shifts)
+export function getEmployeeBreakWindow(
+  employee: Employee
+): {
+  breakWindowStart: string;
+  breakWindowEnd: string;
+} {
+  if (employee.breakStartTime && employee.breakEndTime) {
+    return {
+      breakWindowStart: employee.breakStartTime,
+      breakWindowEnd: employee.breakEndTime,
+    };
+  }
+
+  const dutyStart = employee.dutyStartTime || '09:00';
+  const dutyEnd = employee.dutyEndTime || '18:00';
+  const startMin = parseTimeToMinutes(dutyStart);
+  let endMin = parseTimeToMinutes(dutyEnd);
+  if (endMin <= startMin) endMin += 1440;
+
+  // Day shifts spanning or touching noon (e.g. 09:00 - 18:00, 09:00 - 19:00, 08:00 - 17:00, 10:00 - 18:00):
+  // User explicit rule: "breaktime for meanly lunch time or other activity at noon so betwweeen 12pm to 2 pm meanly break period"
+  if (startMin <= 12 * 60 && endMin >= 13 * 60) {
+    return {
+      breakWindowStart: '12:00',
+      breakWindowEnd: '14:00',
+    };
+  }
+
+  // Afternoon / Evening shifts (e.g. 13:00 - 22:00 / 1:00 PM - 10:00 PM):
+  // Dinner / mid-shift break window: 17:00 - 19:00 (5:00 PM – 7:00 PM)
+  if (startMin >= 12 * 60 && startMin <= 15 * 60) {
+    return {
+      breakWindowStart: '17:00',
+      breakWindowEnd: '19:00',
+    };
+  }
+
+  // Night shifts starting after 19:00 (e.g. 21:00 - 06:00):
+  if (startMin >= 19 * 60 || startMin < 4 * 60) {
+    return {
+      breakWindowStart: '01:00',
+      breakWindowEnd: '03:00',
+    };
+  }
+
+  // General midpoint fallback (1 hr before & after midpoint)
+  const midMin = Math.round((startMin + endMin) / 2);
+  return {
+    breakWindowStart: formatMinutesTo24h(midMin - 60),
+    breakWindowEnd: formatMinutesTo24h(midMin + 60),
+  };
+}
+
+// Calculate how many minutes a logged shift overlaps with the employee's scheduled shift window
+export function calculateShiftOverlapMinutes(
+  clockIn: string,
+  clockOut: string,
+  dutyStart: string,
+  dutyEnd: string
+): number {
+  if (!clockIn || !clockOut || !dutyStart || !dutyEnd) return 0;
+  const inMin = parseTimeToMinutes(clockIn);
+  let outMin = parseTimeToMinutes(clockOut);
+  if (outMin <= inMin) outMin += 1440;
+
+  const dStartMin = parseTimeToMinutes(dutyStart);
+  let dEndMin = parseTimeToMinutes(dutyEnd);
+  if (dEndMin <= dStartMin) dEndMin += 1440;
+
+  const overlap1 = Math.max(0, Math.min(outMin, dEndMin) - Math.max(inMin, dStartMin));
+  const overlap2 = outMin > 1440
+    ? Math.max(0, Math.min(outMin, dEndMin + 1440) - Math.max(inMin, dStartMin + 1440))
+    : 0;
+
+  return Math.max(overlap1, overlap2);
+}
+
+// Calculate break deduction and net paid hours for a shift:
+// User Rules:
+// 1. If an employee has scheduled shift (e.g. 1:00 PM to 10:00 PM) with 1 hr break, and works 1:00 PM to 3:00 AM (or early check-in at 9:00 AM to 3:00 AM / 10:00 PM),
+//    it MUST count break time because the employee worked between/during that set shift and completed it.
+// 2. If an employee has scheduled shift (e.g. 9:00 AM to 7:00 PM) with 1 hr break, and checks in at 8:00 AM and leaves at 1:00 PM,
+//    it does NOT count break time because noon break period is between 12:00 PM and 2:00 PM and employee leaves at 1:00 PM without using lunch break.
+// 3. If an employee works an off-schedule shift with no overlap with their scheduled shift (e.g. 9:00 PM to 3:00 AM when scheduled 10:00 AM to 6:00 PM),
+//    break time is NOT deducted.
 export function calculateShiftBreakAndPaidHours(
   clockIn: string,
   clockOut: string,
@@ -175,12 +261,19 @@ export function calculateShiftBreakAndPaidHours(
   breakDeductedHours: number;
   paidHours: number;
   breakApplied: boolean;
+  breakReason: string;
   assignedShiftType: ShiftType;
   shiftType: ShiftType;
+  breakWindowStart: string;
+  breakWindowEnd: string;
+  overlapHours: number;
 } {
   const rawHours = calculateHoursWorked(clockIn, clockOut);
   const shiftType = detectShiftType(clockIn, clockOut);
-  const assignedShiftType = employee.assignedShiftType || detectShiftType(employee.dutyStartTime || '09:00', employee.dutyEndTime || '18:00');
+  const dutyStart = employee.dutyStartTime || '09:00';
+  const dutyEnd = employee.dutyEndTime || '18:00';
+  const assignedShiftType = employee.assignedShiftType || detectShiftType(dutyStart, dutyEnd);
+  const breakWindow = getEmployeeBreakWindow(employee);
 
   const isPartTime = (employee.employeeType || 'part-time') === 'part-time';
   if (!isPartTime) {
@@ -189,35 +282,135 @@ export function calculateShiftBreakAndPaidHours(
       breakDeductedHours: 0,
       paidHours: rawHours,
       breakApplied: false,
+      breakReason: 'Full-time staff (guaranteed monthly salary)',
       assignedShiftType,
       shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours: 0,
     };
   }
 
-  // Break time applies ONLY if the shift matches the manager's assigned shift type
   const breakMinutes = typeof employee.breakTimeMinutes === 'number' ? employee.breakTimeMinutes : 60;
   const breakHours = Math.max(0, breakMinutes / 60);
 
-  if (shiftType === assignedShiftType && breakHours > 0) {
-    const breakDeductedHours = Math.round(Math.min(rawHours, breakHours) * 100) / 100;
-    const paidHours = Math.round(Math.max(0, rawHours - breakHours) * 100) / 100;
+  if (breakHours <= 0 || rawHours <= 0) {
     return {
       rawHours,
-      breakDeductedHours,
-      paidHours,
-      breakApplied: breakDeductedHours > 0,
+      breakDeductedHours: 0,
+      paidHours: rawHours,
+      breakApplied: false,
+      breakReason: 'No break time configured',
       assignedShiftType,
       shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours: 0,
     };
   }
 
+  if (rawHours <= breakHours) {
+    return {
+      rawHours,
+      breakDeductedHours: 0,
+      paidHours: rawHours,
+      breakApplied: false,
+      breakReason: 'Shift duration is less than configured break time',
+      assignedShiftType,
+      shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours: rawHours,
+    };
+  }
+
+  const overlapMinutes = calculateShiftOverlapMinutes(clockIn, clockOut, dutyStart, dutyEnd);
+  const overlapHours = Math.round((overlapMinutes / 60) * 100) / 100;
+
+  // Rule 3: Must work during the manager's scheduled shift window (e.g. at least 1 hour overlap)
+  // If working off-schedule night shift (e.g. 9 PM to 3 AM when scheduled 10 AM to 6 PM), overlap is 0!
+  if (overlapMinutes < 60) {
+    return {
+      rawHours,
+      breakDeductedHours: 0,
+      paidHours: rawHours,
+      breakApplied: false,
+      breakReason: `Off-schedule shift (no overlap with manager scheduled shift ${format24hTo12h(dutyStart)} – ${format24hTo12h(dutyEnd)})`,
+      assignedShiftType,
+      shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours,
+    };
+  }
+
+  const inMin = parseTimeToMinutes(clockIn);
+  let outMin = parseTimeToMinutes(clockOut);
+  if (outMin <= inMin) outMin += 1440;
+
+  let bwStartMin = parseTimeToMinutes(breakWindow.breakWindowStart);
+  let bwEndMin = parseTimeToMinutes(breakWindow.breakWindowEnd);
+  if (bwEndMin <= bwStartMin) bwEndMin += 1440;
+
+  // If the shift crosses midnight (or starts in evening and break window is after midnight):
+  if (inMin > bwStartMin && outMin > 1440) {
+    bwStartMin += 1440;
+    bwEndMin += 1440;
+  }
+
+  // Rule 2: Early Departure before or during noon lunch break period (e.g. leaves at 1:00 PM)
+  // User explicit specification:
+  // "if a part time employee hs fixed time from 9 am to 7 pm with 1 houre breaktime and he checkin 8 am and leave 1 pm,
+  // then it not count breaktime because he will not use breaktime for lunch or anything at noon.
+  // breaktime for meanly lunch time or other activity at noon so betwweeen 12pm to 2 pm meanly break period. so if employee go 1 pm then it will not count"
+  const isNoonBreakWindow = bwStartMin >= 11 * 60 && bwStartMin <= 13 * 60;
+  if (isNoonBreakWindow && inMin <= 12 * 60 && outMin < bwEndMin) {
+    return {
+      rawHours,
+      breakDeductedHours: 0,
+      paidHours: rawHours,
+      breakApplied: false,
+      breakReason: `Left at ${format24hTo12h(clockOut)} during noon lunch break window (${format24hTo12h(breakWindow.breakWindowStart)} – ${format24hTo12h(breakWindow.breakWindowEnd)}) without afternoon shift`,
+      assignedShiftType,
+      shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours,
+    };
+  }
+
+  // If clock-out is before the break window finishes (did not work through the break window)
+  if (outMin < bwEndMin) {
+    return {
+      rawHours,
+      breakDeductedHours: 0,
+      paidHours: rawHours,
+      breakApplied: false,
+      breakReason: `Left early at ${format24hTo12h(clockOut)} before break window finished (${format24hTo12h(breakWindow.breakWindowStart)} – ${format24hTo12h(breakWindow.breakWindowEnd)})`,
+      assignedShiftType,
+      shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours,
+    };
+  }
+
+  // Rule 1: Covered the scheduled shift / worked through break window!
+  // E.g. 1:00 PM to 3:00 AM (or 9:00 AM to 3:00 AM / 10:00 PM) for 1:00 PM – 10:00 PM schedule,
+  // or 10:00 AM to 7:00 PM for 9:00 AM – 7:00 PM schedule.
+  const breakDeductedHours = Math.round(Math.min(rawHours, breakHours) * 100) / 100;
+  const paidHours = Math.round(Math.max(0, rawHours - breakHours) * 100) / 100;
   return {
     rawHours,
-    breakDeductedHours: 0,
-    paidHours: rawHours,
-    breakApplied: false,
+    breakDeductedHours,
+    paidHours,
+    breakApplied: breakDeductedHours > 0,
+    breakReason: `${breakHours}h break deducted (${rawHours}h raw → ${paidHours}h paid)`,
     assignedShiftType,
     shiftType,
+    breakWindowStart: breakWindow.breakWindowStart,
+    breakWindowEnd: breakWindow.breakWindowEnd,
+    overlapHours,
   };
 }
 
@@ -375,6 +568,8 @@ export interface EmployeeSalarySummary {
   rawTotalHours: number; // Raw shift duration hours before break deduction
   totalBreakHours: number; // Total break hours deducted (for matching assigned shifts)
   breakTimeMinutes: number; // Configured break time per shift in minutes (default: 60)
+  breakWindowStart?: string; // Active break period window start e.g. "12:00"
+  breakWindowEnd?: string; // Active break period window end e.g. "14:00"
   assignedShiftType: ShiftType; // Assigned shift type for break deduction ('Day' | 'Night')
   dayHours: number;
   nightHours: number;
@@ -437,6 +632,7 @@ export function calculateEmployeeSalary(
   const dutyEnd = employee.dutyEndTime || '18:00';
   const assignedShiftType = employee.assignedShiftType || detectShiftType(dutyStart, dutyEnd);
   const breakTimeMinutes = typeof employee.breakTimeMinutes === 'number' ? employee.breakTimeMinutes : 60;
+  const breakWindow = getEmployeeBreakWindow(employee);
 
   empAttendances.forEach((att) => {
     const isNight = detectShiftType(att.clockIn, att.clockOut) === 'Night';
@@ -521,6 +717,8 @@ export function calculateEmployeeSalary(
     rawTotalHours: Math.round(rawTotalHours * 100) / 100,
     totalBreakHours: Math.round(totalBreakHours * 100) / 100,
     breakTimeMinutes,
+    breakWindowStart: breakWindow.breakWindowStart,
+    breakWindowEnd: breakWindow.breakWindowEnd,
     assignedShiftType,
     dayHours: Math.round(dayHours * 100) / 100,
     nightHours: Math.round(nightHours * 100) / 100,

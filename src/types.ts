@@ -75,7 +75,9 @@ export interface Employee {
   dutyStartTime?: string; // fixed duty start time e.g. "09:00" (for part-time: used only for calculating overtime)
   dutyEndTime?: string; // fixed duty end time e.g. "18:00" (for part-time: used only for calculating overtime)
   breakTimeMinutes?: number; // Break time in minutes set by manager for part-time (default: 60)
-  assignedShiftType?: ShiftType; // Assigned shift type (e.g. 'Day'); break time is deducted only from shifts matching this type
+  breakStartTime?: string; // Break period window start time (e.g. "12:00" for noon lunch or "17:00" for dinner)
+  breakEndTime?: string; // Break period window end time (e.g. "14:00" for noon lunch or "19:00" for dinner)
+  assignedShiftType?: ShiftType; // Assigned shift type (e.g. 'Day'); used with scheduled shift window
   attendanceEditUnlocked?: boolean; // Manager lock/unlock: false/undefined = Locked (can only edit 2 days previous attendance), true = Unlocked (special case: can edit 2+ days previous attendance)
   status?: 'active' | 'suspended'; // 'active' (running) or 'suspended' staff
   activeCheckIn?: {

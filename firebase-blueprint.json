@@ -18,6 +18,8 @@
         "dutyStartTime": { "type": "string", "maxLength": 10 },
         "dutyEndTime": { "type": "string", "maxLength": 10 },
         "breakTimeMinutes": { "type": "number" },
+        "breakStartTime": { "type": "string", "maxLength": 10 },
+        "breakEndTime": { "type": "string", "maxLength": 10 },
         "assignedShiftType": { "type": "string", "enum": ["Day", "Night"] },
         "attendanceEditUnlocked": { "type": "boolean" },
         "daysOff": { "type": "array" },
