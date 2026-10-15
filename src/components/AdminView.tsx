@@ -798,46 +798,7 @@ export default function AdminView({
 
   return (
     <div className="space-y-8" id="admin-dashboard-container">
-      {/* Executive Boss Audit Banner */}
-      {isBossView && (
-        <div className="bg-amber-50 p-5 rounded-2xl border border-amber-300 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" id="boss-executive-banner">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-              <Crown className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-amber-950">Executive Boss Dashboard (Read-Only)</h2>
-                <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 border border-amber-300 uppercase tracking-wide">
-                  CEO Audit Oversight
-                </span>
-              </div>
-              <p className="text-xs text-amber-900/80 mt-0.5 font-medium leading-relaxed">
-                You have full access to view company payroll, wages, attendance logs, and advance records. Modifications are executed by the Operations Manager. Use the <strong>Executive Comms</strong> tab to send directives directly to the Operations Manager.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              id="boss-open-comms-btn"
-              onClick={() => {
-                setActiveSubTab('communications');
-                onMarkMessagesRead?.('boss');
-              }}
-              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 shrink-0 cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" /> Message Manager
-              {unreadMessagesCount > 0 && (
-                <span className="px-1.5 py-0.5 bg-white text-amber-900 rounded-full text-[10px] font-black">
-                  {unreadMessagesCount}
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
+    
       {/* Top Header / Corner Month Selector */}
       <div
         className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print"
@@ -856,34 +817,7 @@ export default function AdminView({
 
         {/* Report Actions + Current Month Selector in Top Corner*/ }
         <div className="flex flex-wrap items-center gap-2.5 self-end lg:self-auto">
-          <button
-            type="button"
-            id="open-all-reports-btn"
-            onClick={() => {
-              setReportInitMode('all');
-              setActiveSubTab('reports');
-            }}
-            className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-2xs text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
-            title="Print or download complete report for all things"
-          >
-            <Printer className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Print / Download All Reports</span>
-          </button>
-
-          <button
-            type="button"
-            id="open-single-employee-report-btn"
-            onClick={() => {
-              setReportInitMode('single');
-              setReportInitEmployeeId(focusedEmployee?.id || activeEmployees[0]?.id);
-              setActiveSubTab('reports');
-            }}
-            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl shadow-2xs text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
-            title="View, print, or download single employee report with graphical chart"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Single Employee Chart Report</span>
-          </button>
+          
 
           <div className="relative" ref={monthPickerRef}>
           <button

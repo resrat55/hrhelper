@@ -815,7 +815,7 @@ export default function LoginView({
                         type="email"
                         id="login-email-input"
                         required
-                        placeholder="e.g. employee@company.com or proyocollection@gmail.com"
+                        placeholder="e.g. employee@company.com"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
@@ -987,12 +987,7 @@ export default function LoginView({
                     </div>
                   </div>
 
-                  <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-[11px] text-indigo-900 flex items-start gap-2">
-                    <MailCheck className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                    <span>
-                      An email verification link will be sent automatically by Google Firebase to activate your account upon submission.
-                    </span>
-                  </div>
+                  
 
                   <button
                     type="submit"
@@ -1018,10 +1013,7 @@ export default function LoginView({
       </div>
 
       {/* Footer Info */}
-      <div className="mt-8 text-center text-xs text-slate-400 font-medium flex items-center gap-2">
-        <ShieldCheck className="w-4 h-4 text-emerald-500" />
-        <span>Secured with Google Firebase Authentication & Real-time Database</span>
-      </div>
+    
     </div>
   );
 }
