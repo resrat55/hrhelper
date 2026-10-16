@@ -84,11 +84,12 @@ interface EmployeeViewProps {
   onDeleteAttendance: (id: string) => { success: boolean; message: string } | void;
   onCheckIn?: (employeeId: string, customClockIn?: string) => { success: boolean; message: string };
   onCheckOut?: (employeeId: string, customClockOut?: string) => { success: boolean; message: string };
-  onAddAdvanceRequest: (employeeId: string, amount: number) => void;
+  onAddAdvanceRequest: (employeeId: string, amount: number, reason?: string) => void;
   onClearWarning: (employeeId: string, index: number) => void;
   onRegisterEmployee: (name: string) => void;
   onMarkNotificationsRead?: (employeeId: string) => void;
   onDismissNotification?: (employeeId: string, notifId: string) => void;
+  onOpenProfile?: () => void;
 }
 
 export default function EmployeeView({
@@ -111,6 +112,7 @@ export default function EmployeeView({
   onRegisterEmployee,
   onMarkNotificationsRead,
   onDismissNotification,
+  onOpenProfile,
 }: EmployeeViewProps) {
   const employee = employees.find((e) => e.id === selectedEmployeeId) || employees[0];
   const [employeeTab, setEmployeeTab] = useState<'shifts' | 'advances' | 'inbox' | 'messages'>('shifts');
@@ -175,6 +177,7 @@ export default function EmployeeView({
 
   // Salary advance request state
   const [advanceAmount, setAdvanceAmount] = useState('');
+  const [advanceReason, setAdvanceReason] = useState('');
   const [advanceSuccessMsg, setAdvanceSuccessMsg] = useState('');
 
   useEffect(() => {
@@ -555,8 +558,9 @@ export default function EmployeeView({
     }
     const amount = parseFloat(advanceAmount);
     if (!isNaN(amount) && amount > 0) {
-      onAddAdvanceRequest(employee.id, amount);
+      onAddAdvanceRequest(employee.id, amount, advanceReason);
       setAdvanceAmount('');
+      setAdvanceReason('');
       setAdvanceSuccessMsg(`Request for $${amount} submitted successfully!`);
       setTimeout(() => setAdvanceSuccessMsg(''), 4000);
     }
@@ -792,6 +796,19 @@ export default function EmployeeView({
                   Jump to Current
                 </button>
               )}
+
+              {/* Part-time Shift & Break Time Profile Quick Button (Coffee Mug) */}
+              {employee.employeeType === 'part-time' && (
+                <button
+                  type="button"
+                  id="emp-profile-breaktime-btn"
+                  onClick={() => onOpenProfile?.()}
+                  className="p-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl transition cursor-pointer shadow-2xs flex items-center justify-center"
+                  title="View Part-Time Shift & Break Time Configuration in Profile"
+                >
+                  <Coffee className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -994,91 +1011,6 @@ export default function EmployeeView({
                   </div>
                   <p className="text-[10px] text-slate-400 font-medium">
                     Protected monthly rate before overtime and bonuses.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Part-Time Shift & Break Time Policy Banner */}
-          {employee.employeeType === 'part-time' && (
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3" id="part-time-shift-break-banner">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 bg-indigo-50 text-indigo-700 rounded-xl border border-indigo-100">
-                    <Coffee className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-slate-900 text-sm">Part-Time Shift & Break Time Configuration</h4>
-                    <p className="text-xs text-slate-500">
-                      Configured by Manager on approval • Break time deducted exclusively for assigned {stats.assignedShiftType || 'Day'} shifts
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`px-2.5 py-1 text-xs font-bold rounded-lg flex items-center gap-1.5 border ${
-                    (stats.assignedShiftType || 'Day') === 'Day'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : 'bg-purple-50 text-purple-800 border-purple-200'
-                  }`}>
-                    {(stats.assignedShiftType || 'Day') === 'Day' ? <Sun className="w-3.5 h-3.5 text-amber-600" /> : <Moon className="w-3.5 h-3.5 text-purple-600" />}
-                    Assigned: {stats.assignedShiftType || 'Day'} Shift
-                  </span>
-                  <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 text-xs font-bold rounded-lg flex items-center gap-1.5">
-                    <Coffee className="w-3.5 h-3.5 text-indigo-600" />
-                    Break: {Math.floor((stats.breakTimeMinutes ?? 60) / 60)}h {(stats.breakTimeMinutes ?? 60) % 60}m ({stats.breakTimeMinutes ?? 60} min)
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
-                {/* 1: Assigned Shift */}
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Manager-Assigned Shift</div>
-                  <div className="text-base font-extrabold text-slate-800 flex items-center gap-1.5">
-                    {(stats.assignedShiftType || 'Day') === 'Day' ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-purple-600" />}
-                    {stats.assignedShiftType || 'Day'} Shift
-                  </div>
-                  <p className="text-[10px] text-slate-400 font-medium">
-                    Break time deduction applies strictly when logging this shift type.
-                  </p>
-                </div>
-
-                {/* 2: Configured Break Time */}
-                <div className="p-3.5 bg-indigo-50/60 rounded-xl border border-indigo-200/80 space-y-1">
-                  <div className="flex justify-between items-center text-[11px] font-bold text-indigo-700 uppercase tracking-wider">
-                    <span>Configured Break Time</span>
-                    <span className="text-xs font-extrabold text-indigo-800">
-                      {Math.floor((stats.breakTimeMinutes ?? 60) / 60)}h {(stats.breakTimeMinutes ?? 60) % 60}m
-                    </span>
-                  </div>
-                  <div className="text-sm font-extrabold text-indigo-950">
-                    {stats.totalBreakHours > 0 ? `-${stats.totalBreakHours} hrs deducted this month` : 'Deducted only on assigned shift'}
-                  </div>
-                  <p className="text-[10px] text-indigo-800/80 font-medium">
-                    Default 1 hour; customizable in hours/minutes by Manager.
-                  </p>
-                </div>
-
-                {/* 3: Scheduled Shift Coverage */}
-                <div className="p-3.5 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-1">
-                  <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">Scheduled Shift Coverage</div>
-                  <div className="text-xs font-bold text-amber-950 leading-snug">
-                    Break deducted during set shift
-                  </div>
-                  <p className="text-[10px] text-amber-900/80 font-medium">
-                    Working between set shift (e.g. 1 PM &ndash; 10 PM) or day & night (1 PM &ndash; 3 AM) or early check-in (9 AM): <strong>break time is deducted</strong>.
-                  </p>
-                </div>
-
-                {/* 4: Early Noon Departure & Off-Schedule Protection */}
-                <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200/80 space-y-1">
-                  <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Noon & Off-Schedule Protection</div>
-                  <div className="text-xs font-bold text-emerald-950 leading-snug">
-                    0 hrs deducted if leaving at 1 PM or off-schedule
-                  </div>
-                  <p className="text-[10px] text-emerald-800/80 font-medium">
-                    Leaving at 1 PM before noon break (12 PM &ndash; 2 PM) or working off-schedule night shift (9 PM &ndash; 3 AM): <strong>0 hrs break deducted</strong>.
                   </p>
                 </div>
               </div>
@@ -1629,114 +1561,146 @@ export default function EmployeeView({
 
           {employeeTab === 'advances' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8" id="advances-tab-content">
-              {/* Active pay rates panel */}
-              <div className="lg:col-span-5 space-y-6">
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                  <h3 className="font-bold text-slate-900 text-base mb-1">My Active Pay Rates</h3>
-                  <p className="text-xs text-slate-400 mb-4">Your hourly pay rates and bonuses are configured and authorized by the administration.</p>
-                  
-                  <div className="space-y-3" id="employee-rates-read-only">
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                      <div>
-                        <span className="text-xs font-bold text-slate-800 block">Designation</span>
-                        <span className="text-[10px] text-slate-400 font-medium">Official role assigned by the Manager</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-xs font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg inline-block" id="employee-designation-display">
-                          {employee.designation || (employee.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}
-                        </span>
-                      </div>
+              {/* Net Salary & Running Balance Breakdown Panel */}
+              <div className="lg:col-span-5 space-y-6" id="employee-net-salary-breakdown-panel">
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="font-bold text-slate-900 text-base">My Net Salary & Earnings</h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Running balance: Gross wages minus approved salary advances.
+                      </p>
                     </div>
+                    <span
+                      className={`px-2.5 py-1 text-xs font-bold rounded-lg border flex items-center gap-1 ${
+                        stats.isDeficit
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}
+                    >
+                      <DollarSign className="w-3.5 h-3.5" />
+                      {stats.isDeficit ? 'Advance Deficit' : 'Payable Net Balance'}
+                    </span>
+                  </div>
 
-                    {employee.employeeType === 'full-time' ? (
-                      <>
-                        <div className="flex items-center justify-between p-3.5 bg-emerald-50/60 border border-emerald-100 rounded-xl">
-                          <div>
-                            <span className="text-xs font-bold text-emerald-800 block">Fixed Monthly Salary</span>
-                            <span className="text-[10px] text-emerald-600 font-medium">Guaranteed base wage (no late/early deductions)</span>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-lg font-extrabold text-emerald-900" id="employee-fixed-salary-display">${employee.fixedSalary}</span>
-                            <span className="text-emerald-500 text-xs block font-semibold">/ month</span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-xl">
-                          <div>
-                            <span className="text-xs font-bold text-indigo-900 block">Scheduled Duty Hours</span>
-                            <span className="text-[10px] text-indigo-600 font-medium">Daily mandatory work window</span>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-sm font-extrabold text-indigo-950 font-mono" id="employee-duty-time-display">
-                              {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
-                            </span>
-                            <span className="text-indigo-400 text-[10px] block font-semibold">Daily Duty</span>
-                          </div>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex items-center justify-between p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-xl">
-                        <div>
-                          <span className="text-xs font-bold text-indigo-900 block">Fixed Attendance Time</span>
-                          <span className="text-[10px] text-indigo-600 font-medium">Set by Manager • Used only for calculating overtime</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-sm font-extrabold text-indigo-950 font-mono" id="employee-duty-time-display">
-                            {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
-                          </span>
-                          <span className="text-indigo-400 text-[10px] block font-semibold">For OT Calculation</span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                      <div>
-                        <span className="text-xs font-semibold text-slate-500 block">
-                          {employee.employeeType === 'full-time' ? 'Overtime Hourly Rate' : 'Hourly Pay Rate'}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-medium">
-                          {employee.employeeType === 'full-time'
-                            ? `Compensated for time exceeding duty end (${employee.dutyEndTime || '18:00'})`
-                            : 'Standard working rate'}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-lg font-extrabold text-slate-900" id="employee-hourly-rate-display">${employee.hourlyRate}</span>
-                        <span className="text-slate-400 text-xs block font-semibold">/ hr</span>
-                      </div>
+                  {/* Primary Net Salary Hero Display */}
+                  <div
+                    className={`p-5 rounded-2xl border text-white relative overflow-hidden ${
+                      stats.isDeficit
+                        ? 'bg-gradient-to-br from-rose-900 via-rose-950 to-slate-900 border-rose-800'
+                        : 'bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-300">
+                      <span>Calculated Net Salary</span>
+                      <span>{selectedMonth === 'all' ? 'All Months' : formatMonthDisplay(selectedMonth)}</span>
                     </div>
-
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                      <div>
-                        <span className="text-xs font-semibold text-slate-500 block">Night Shift Bonus</span>
-                        <span className="text-[10px] text-slate-400 font-medium">
-                          {employee.employeeType === 'full-time'
-                            ? 'Flat bonus when shift clocks out between 12:00 AM – 7:00 AM'
-                            : 'Flat premium per night shift (clock-out 12:00 AM – 7:00 AM)'}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-lg font-extrabold text-slate-900" id="employee-night-bonus-display">${employee.nightBonus}</span>
-                        <span className="text-slate-400 text-xs block font-semibold">/ shift</span>
-                      </div>
+                    <div className="flex items-baseline gap-1.5 mt-2">
+                      <span className="text-3xl sm:text-4xl font-black tracking-tight" id="advances-tab-net-salary">
+                        {formatCurrency(stats.netSalary)}
+                      </span>
+                      <span className="text-xs text-slate-300 font-semibold">USD</span>
+                    </div>
+                    <div className="mt-3 pt-3 border-t border-white/10 text-[11px] text-slate-300 flex items-center justify-between flex-wrap gap-2">
+                      <span>Gross: {formatCurrency(stats.grossSalary)}</span>
+                      <span>− Advances: ${stats.approvedAdvances}</span>
+                      <span className="font-bold text-white">= Net: {formatCurrency(stats.netSalary)}</span>
                     </div>
                   </div>
 
-                  {/* Authorized Days off summary */}
-                  <div className="mt-5 pt-5 border-t border-slate-150 space-y-2">
-                    <span className="text-xs font-bold text-slate-700 block">My Customized Days Off / Weekend</span>
-                    <p className="text-[11px] text-slate-400 leading-relaxed font-medium">On these specific days, the absent tracking system will bypass checking your shift logs.</p>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {employee.daysOff.length === 0 ? (
-                        <span className="text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl font-semibold">No days off set. Expected to work 7 days/week.</span>
-                      ) : (
-                        employee.daysOff.map((day) => (
-                          <span key={day} className="px-2.5 py-1 bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg">
-                            {day}
-                          </span>
-                        ))
-                      )}
+                  {/* Itemized Net Salary Calculation Elements */}
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                      <div>
+                        <span className="text-xs font-bold text-slate-800 block">Gross Wages Earned</span>
+                        <span className="text-[10px] text-slate-400 font-medium">
+                          {stats.totalHours.toFixed(2)} total paid hours worked
+                        </span>
+                      </div>
+                      <span className="text-sm font-extrabold text-slate-900">
+                        {formatCurrency(stats.grossSalary)}
+                      </span>
                     </div>
+
+                    <div className="flex items-center justify-between p-3 bg-rose-50/60 border border-rose-200/80 rounded-xl">
+                      <div>
+                        <span className="text-xs font-bold text-rose-900 block">Approved Salary Advances</span>
+                        <span className="text-[10px] text-rose-700/80 font-medium">
+                          Directly deducted from earnings
+                        </span>
+                      </div>
+                      <span className="text-sm font-extrabold text-rose-700">
+                        −${stats.approvedAdvances}
+                      </span>
+                    </div>
+
+                    {stats.pendingAdvances > 0 && (
+                      <div className="flex items-center justify-between p-3 bg-amber-50/60 border border-amber-200/80 rounded-xl">
+                        <div>
+                          <span className="text-xs font-bold text-amber-900 block">Pending Advance Requests</span>
+                          <span className="text-[10px] text-amber-700/80 font-medium">
+                            Awaiting manager review (not yet deducted)
+                          </span>
+                        </div>
+                        <span className="text-sm font-extrabold text-amber-800">
+                          ${stats.pendingAdvances}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                      <div>
+                        <span className="text-xs font-bold text-slate-800 block">Worked Hours Breakdown</span>
+                        <span className="text-[10px] text-slate-400 font-medium">
+                          {stats.dayHours.toFixed(2)}h Day · {stats.nightHours.toFixed(2)}h Night
+                        </span>
+                      </div>
+                      <span className="text-xs font-bold text-slate-700">
+                        {stats.totalHours.toFixed(2)} hrs
+                      </span>
+                    </div>
+
+                    {employee.employeeType === 'part-time' && stats.totalBreakHours > 0 && (
+                      <div className="flex items-center justify-between p-3 bg-indigo-50/60 border border-indigo-200/80 rounded-xl">
+                        <div>
+                          <span className="text-xs font-bold text-indigo-900 block">Break Deducted (Part-Time)</span>
+                          <span className="text-[10px] text-indigo-700/80 font-medium">
+                            Exclusively for completed assigned shifts
+                          </span>
+                        </div>
+                        <span className="text-xs font-extrabold text-indigo-700">
+                          −{stats.totalBreakHours} hrs
+                        </span>
+                      </div>
+                    )}
+
+                    {stats.nightBonusTotal > 0 && (
+                      <div className="flex items-center justify-between p-3 bg-purple-50/60 border border-purple-200/80 rounded-xl">
+                        <div>
+                          <span className="text-xs font-bold text-purple-900 block">Night Shift Bonuses</span>
+                          <span className="text-[10px] text-purple-700/80 font-medium">
+                            {stats.nightShiftsCount} shifts clocked past midnight
+                          </span>
+                        </div>
+                        <span className="text-xs font-extrabold text-purple-700">
+                          +${stats.nightBonusTotal}
+                        </span>
+                      </div>
+                    )}
+
+                    {stats.overtimePay > 0 && (
+                      <div className="flex items-center justify-between p-3 bg-emerald-50/60 border border-emerald-200/80 rounded-xl">
+                        <div>
+                          <span className="text-xs font-bold text-emerald-900 block">Overtime Pay</span>
+                          <span className="text-[10px] text-emerald-700/80 font-medium">
+                            {stats.overtimeHours.toFixed(2)} hours overtime logged
+                          </span>
+                        </div>
+                        <span className="text-xs font-extrabold text-emerald-700">
+                          +{formatCurrency(stats.overtimePay)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1746,7 +1710,9 @@ export default function EmployeeView({
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
                   <div>
                     <h3 className="font-bold text-slate-900 text-base mb-1">Request Salary Advance</h3>
-                    <p className="text-xs text-slate-400">Request funds from your running salary. Once approved by the Manager, it will decrease your net balance.</p>
+                    <p className="text-xs text-slate-400">
+                      Request funds from your running salary. Once approved by the Manager, it will decrease your net balance.
+                    </p>
                   </div>
 
                   {stats.isDeficit && (
@@ -1780,7 +1746,7 @@ export default function EmployeeView({
                         <input
                           type="number"
                           id="salary-advance-amount-input"
-                          className="w-full pl-8 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition text-sm text-slate-800 font-medium"
+                          className="w-full pl-8 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition text-sm text-slate-800 font-medium"
                           placeholder="Enter advance amount..."
                           value={advanceAmount}
                           onChange={(e) => setAdvanceAmount(e.target.value)}
@@ -1789,8 +1755,22 @@ export default function EmployeeView({
                           required
                         />
                       </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                        Reason or Description
+                      </label>
+                      <input
+                        type="text"
+                        id="salary-advance-reason-input"
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition text-xs text-slate-800 font-medium placeholder:text-slate-400"
+                        placeholder="e.g. Medical emergency, urgent expenses, family support, personal..."
+                        value={advanceReason}
+                        onChange={(e) => setAdvanceReason(e.target.value)}
+                      />
                       <p className="text-[11px] text-slate-400 mt-1">
-                        You can request extra advance funds exceeding earned earnings; any extra amount will show as a negative running balance and offset as you work.
+                        State the purpose of this advance request for manager review and approval.
                       </p>
                     </div>
 
@@ -1831,15 +1811,20 @@ export default function EmployeeView({
                     ) : (
                       <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1">
                         {employeeAdvances.map((adv) => (
-                          <div key={adv.id} className="flex justify-between items-center text-xs p-2.5 bg-slate-50 border border-slate-150 rounded-lg">
-                            <div>
+                          <div key={adv.id} className="flex justify-between items-start text-xs p-2.5 bg-slate-50 border border-slate-150 rounded-lg gap-2">
+                            <div className="min-w-0 flex-1">
                               <span className="font-bold text-slate-800 block">${adv.amount}</span>
-                              <span className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
-                                <Clock className="w-2.5 h-2.5 text-indigo-500" />
+                              {adv.reason && (
+                                <p className="text-[11px] text-slate-600 italic bg-white/80 px-2 py-0.5 rounded border border-slate-200/80 mt-1">
+                                  “{adv.reason}”
+                                </p>
+                              )}
+                              <span className="text-[10px] text-slate-400 flex items-center gap-1 mt-1">
+                                <Clock className="w-2.5 h-2.5 text-indigo-500 shrink-0" />
                                 {adv.time ? `${adv.time} • ` : ''}{adv.date}
                               </span>
                             </div>
-                            <div>
+                            <div className="shrink-0">
                               {adv.status === 'pending' && (
                                 <span className="px-2 py-0.5 bg-amber-50 text-amber-700 text-[10px] font-bold rounded-full border border-amber-200">
                                   Pending

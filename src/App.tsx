@@ -1057,7 +1057,7 @@ export default function App() {
   };
 
   // 7. Request Salary Advance
-  const handleAddAdvanceRequest = (employeeId: string, amount: number) => {
+  const handleAddAdvanceRequest = (employeeId: string, amount: number, reason?: string) => {
     const now = new Date();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const newRequest: AdvanceRequest = {
@@ -1068,6 +1068,7 @@ export default function App() {
       date: now.toISOString().split('T')[0],
       time: timeStr,
       createdAt: now.toISOString(),
+      reason: reason?.trim() || undefined,
     };
     setAdvances((prev) => [newRequest, ...prev]);
     syncAdvanceToDb(newRequest).catch(console.error);
@@ -1653,6 +1654,7 @@ export default function App() {
                   onRegisterEmployee={handleRegisterEmployee}
                   onMarkNotificationsRead={handleMarkNotificationsRead}
                   onDismissNotification={handleDismissNotification}
+                  onOpenProfile={() => setIsProfileOpen(true)}
                 />
               ) : (
                 <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center shadow-xs max-w-lg mx-auto">

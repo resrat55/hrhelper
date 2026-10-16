@@ -106,6 +106,7 @@ export interface AdvanceRequest {
   date: string; // "YYYY-MM-DD"
   time?: string; // e.g. "10:45 AM"
   createdAt?: string; // ISO timestamp string e.g. "2026-07-12T10:45:00Z"
+  reason?: string; // reason or description for the advance request
 }
 
 export interface BackendEmployeeSalarySummary {

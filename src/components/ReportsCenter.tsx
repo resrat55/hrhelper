@@ -71,23 +71,36 @@ export default function ReportsCenter({
 
   const [reportMode, setReportMode] = useState<'all' | 'single'>(initialReportMode);
   const [selectedEmpId, setSelectedEmpId] = useState<string>(
-    initialEmployeeId || activeEmployees[0]?.id || ''
+    initialEmployeeId && activeEmployees.some((e) => e.id === initialEmployeeId)
+      ? initialEmployeeId
+      : activeEmployees[0]?.id || ''
   );
+
+  const lastInitialEmployeeIdRef = useRef<string | undefined>(initialEmployeeId);
+  const lastInitialModeRef = useRef<'all' | 'single' | undefined>(initialReportMode);
 
   // Sync when parent passes a new initialEmployeeId or mode
   React.useEffect(() => {
-    if (initialReportMode) {
+    if (initialReportMode && initialReportMode !== lastInitialModeRef.current) {
+      lastInitialModeRef.current = initialReportMode;
       setReportMode(initialReportMode);
     }
   }, [initialReportMode]);
 
   React.useEffect(() => {
-    if (initialEmployeeId && activeEmployees.some((e) => e.id === initialEmployeeId)) {
-      setSelectedEmpId(initialEmployeeId);
-    } else if (!selectedEmpId && activeEmployees.length > 0) {
+    if (initialEmployeeId && initialEmployeeId !== lastInitialEmployeeIdRef.current) {
+      lastInitialEmployeeIdRef.current = initialEmployeeId;
+      if (activeEmployees.some((e) => e.id === initialEmployeeId)) {
+        setSelectedEmpId(initialEmployeeId);
+      }
+    }
+  }, [initialEmployeeId, activeEmployees]);
+
+  React.useEffect(() => {
+    if (!selectedEmpId && activeEmployees.length > 0) {
       setSelectedEmpId(activeEmployees[0].id);
     }
-  }, [initialEmployeeId, activeEmployees, selectedEmpId]);
+  }, [selectedEmpId, activeEmployees]);
 
   // Section filters for "All Things" report
   const [includeSections, setIncludeSections] = useState({
@@ -2016,7 +2029,12 @@ export default function ReportsCenter({
                               {dateFormatted} · {timeFormatted}
                             </td>
                             <td className="py-2.5 px-4 text-right font-bold text-slate-900">
-                              ${adv.amount.toFixed(2)}
+                              <div>${adv.amount.toFixed(2)}</div>
+                              {adv.reason && (
+                                <div className="text-[10px] font-normal text-slate-500 italic mt-0.5 font-sans">
+                                  “{adv.reason}”
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-4 text-right font-sans font-bold capitalize">
                               <span

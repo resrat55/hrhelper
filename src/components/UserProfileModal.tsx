@@ -15,6 +15,9 @@ import {
   Lock,
   MailCheck,
   RefreshCw,
+  Coffee,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { AuthUser, Employee, AssignedManager, AssignedBoss } from '../types';
 import {
@@ -49,6 +52,9 @@ export default function UserProfileModal({
   onResetPassword,
   onChangePassword,
 }: UserProfileModalProps) {
+  // Break config toggle state for part-time employees
+  const [showBreakConfig, setShowBreakConfig] = useState(false);
+
   // Reset password states
   const [isSendingReset, setIsSendingReset] = useState(false);
   const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
@@ -420,6 +426,106 @@ export default function UserProfileModal({
                   </span>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Part-Time Shift & Break Time Configuration with Coffee Mug Button */}
+          {matchedEmployee && matchedEmployee.employeeType === 'part-time' && (
+            <div
+              className="p-4 sm:p-5 rounded-2xl bg-indigo-50/70 border border-indigo-200 shadow-2xs space-y-3"
+              id="profile-break-config-section"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                    <Coffee className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <span>Part-Time Shift & Break Time Configuration</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Assigned {matchedEmployee.assignedShiftType || 'Day'} Shift · {Math.floor((matchedEmployee.breakTimeMinutes ?? 60) / 60)}h {(matchedEmployee.breakTimeMinutes ?? 60) % 60}m break duration
+                    </p>
+                  </div>
+                </div>
+
+                {/* Button with only the breaktime logo (coffee mug) to open/toggle full settings */}
+                <button
+                  type="button"
+                  id="profile-toggle-breaktime-btn"
+                  onClick={() => setShowBreakConfig(!showBreakConfig)}
+                  title={showBreakConfig ? 'Hide break time & shift settings' : 'Open break time & shift settings'}
+                  className={`p-2 rounded-xl border transition flex items-center justify-center cursor-pointer shadow-2xs shrink-0 ${
+                    showBreakConfig
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white hover:bg-slate-100 text-indigo-600 border-indigo-200'
+                  }`}
+                >
+                  <Coffee className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Collapsible / Expandable Full Breaktime & Shift Settings */}
+              {showBreakConfig && (
+                <div className="pt-2 border-t border-indigo-100 space-y-3 animate-in fade-in-50 duration-150">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        Manager-Assigned Shift
+                      </span>
+                      <span className="font-extrabold text-slate-800 text-xs flex items-center gap-1.5">
+                        {(matchedEmployee.assignedShiftType || 'Day') === 'Day' ? (
+                          <Sun className="w-3.5 h-3.5 text-amber-500" />
+                        ) : (
+                          <Moon className="w-3.5 h-3.5 text-purple-600" />
+                        )}
+                        {matchedEmployee.assignedShiftType || 'Day'} Shift
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Break deduction is applied exclusively when logging this shift type.
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        Configured Break Duration
+                      </span>
+                      <span className="font-extrabold text-indigo-700 text-xs block">
+                        {Math.floor((matchedEmployee.breakTimeMinutes ?? 60) / 60)}h{' '}
+                        {(matchedEmployee.breakTimeMinutes ?? 60) % 60}m ({matchedEmployee.breakTimeMinutes ?? 60} min)
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Default 1 hr; customized by Manager upon approval or rate review.
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        Scheduled Shift Window
+                      </span>
+                      <span className="font-extrabold text-slate-800 text-xs font-mono block">
+                        {matchedEmployee.dutyStartTime || '09:00'} – {matchedEmployee.dutyEndTime || '18:00'}
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Working across set shift or day & night (e.g. 1 PM to 3 AM) counts break.
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        Break Period Window
+                      </span>
+                      <span className="font-extrabold text-slate-800 text-xs font-mono block">
+                        {matchedEmployee.breakStartTime || '12:00'} – {matchedEmployee.breakEndTime || '14:00'}
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Leaving early before noon window (e.g. 1 PM) skips break deduction.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -3253,7 +3253,14 @@ export default function AdminView({
                             <span className="font-bold text-slate-800">{timeFormatted}</span>
                             <span className="text-slate-400 block">{dateFormatted}</span>
                           </td>
-                          <td className="py-3.5 px-4 font-extrabold text-slate-900">${adv.amount.toFixed(2)}</td>
+                          <td className="py-3.5 px-4 font-extrabold text-slate-900">
+                            <div>${adv.amount.toFixed(2)}</div>
+                            {adv.reason && (
+                              <p className="text-[11px] font-medium text-slate-500 italic mt-0.5 max-w-xs break-words" title={adv.reason}>
+                                “{adv.reason}”
+                              </p>
+                            )}
+                          </td>
                           <td className="py-3.5 px-4">
                             <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                               adv.status === 'approved'
