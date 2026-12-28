@@ -64,7 +64,20 @@ service cloud.firestore {
         && incoming().companyIdPrefix == resource.data.companyIdPrefix
         && incoming().status in ['pending', 'approved', 'suspended']
         && incoming().name is string
-        && incoming().name.size() <= 120;
+        && incoming().name.size() > 0
+        && incoming().name.size() <= 120
+        && incoming().officialNumber is string
+        && incoming().officialNumber.size() <= 40
+        && incoming().email is string
+        && incoming().email.size() <= 120
+        && incoming().ownerEmail is string
+        && incoming().ownerEmail.size() <= 120
+        && (!('address' in incoming()) || (incoming().address is string && incoming().address.size() <= 300))
+        && (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 1000))
+        && (!('ownerName' in incoming()) || (incoming().ownerName is string && incoming().ownerName.size() <= 100))
+        && (!('additionalNumbers' in incoming()) || (incoming().additionalNumbers is list && incoming().additionalNumbers.size() <= 10))
+        && (!('ownerEmails' in incoming()) || (incoming().ownerEmails is list && incoming().ownerEmails.size() <= 20))
+        && (!('updatedAt' in incoming()) || (incoming().updatedAt is string && incoming().updatedAt.size() <= 50));
       allow delete: if isValidId(companyId);
     }
 

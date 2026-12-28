@@ -40,7 +40,6 @@ interface LoginViewProps {
   bosses?: AssignedBoss[];
   companies?: Company[];
   platformAdmins?: PlatformAdmin[];
-  platformAdminsLoaded?: boolean;
   companiesLoaded?: boolean;
   authNotice?: string | null;
   onClearAuthNotice?: () => void;
@@ -55,7 +54,6 @@ interface LoginViewProps {
   ) => void;
   onOpenCompanyRegister?: () => void;
   onSetPlatformAdminPassword?: (adminId: string, email: string, newPassword: string) => Promise<void>;
-  onSetupInitialPlatformAdmin?: (email: string, name: string, password: string, verified?: boolean) => Promise<void>;
 }
 
 export default function LoginView({
@@ -64,7 +62,6 @@ export default function LoginView({
   bosses = INITIAL_BOSSES,
   companies = [],
   platformAdmins = [],
-  platformAdminsLoaded = false,
   companiesLoaded = false,
   authNotice = null,
   onClearAuthNotice,
@@ -72,18 +69,8 @@ export default function LoginView({
   onRegister,
   onOpenCompanyRegister,
   onSetPlatformAdminPassword,
-  onSetupInitialPlatformAdmin,
 }: LoginViewProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
-
-  // First-time Platform Admin bootstrap modal (only available when platformAdmins.length === 0)
-  const [showInitialAdminSetup, setShowInitialAdminSetup] = useState(false);
-  const [initAdminEmail, setInitAdminEmail] = useState('');
-  const [initAdminName, setInitAdminName] = useState('Platform Administrator');
-  const [initAdminPassword, setInitAdminPassword] = useState('');
-  const [initAdminConfirm, setInitAdminConfirm] = useState('');
-  const [initAdminError, setInitAdminError] = useState<string | null>(null);
-  const [isSettingUpInitAdmin, setIsSettingUpInitAdmin] = useState(false);
 
   // Sign In state
   const [email, setEmail] = useState('');
@@ -134,13 +121,6 @@ export default function LoginView({
     }, 1000);
     return () => clearInterval(interval);
   }, [resendCooldown]);
-
-  // Automatically close initial admin setup modal if another device registers an admin
-  useEffect(() => {
-    if (platformAdminsLoaded && platformAdmins.length > 0 && showInitialAdminSetup) {
-      setShowInitialAdminSetup(false);
-    }
-  }, [platformAdminsLoaded, platformAdmins.length, showInitialAdminSetup]);
 
   // Helper to safely get an employee's email regardless of legacy state
   const getEmployeeEmail = (emp: Employee): string => {
@@ -1470,229 +1450,8 @@ export default function LoginView({
             <Building2 className="w-4 h-4 text-indigo-600" />
             <span>Create / Register a New Company</span>
           </button>
-
-          {/* Fresh Launch: First-Time Platform Admin Setup (ONLY visible after Firestore confirms zero platform admins exist) */}
-          {platformAdminsLoaded && platformAdmins.length === 0 && onSetupInitialPlatformAdmin && (
-            <button
-              type="button"
-              id="btn-setup-initial-platform-admin"
-              onClick={() => {
-                setInitAdminEmail('');
-                setInitAdminName('Platform Administrator');
-                setInitAdminPassword('');
-                setInitAdminConfirm('');
-                setInitAdminError(null);
-                setShowInitialAdminSetup(true);
-              }}
-              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl text-xs font-extrabold transition shadow-sm flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4 text-amber-400" />
-              <span>Set Up First Platform Admin</span>
-            </button>
-          )}
         </div>
       )}
-
-      {/* First-Time Platform Admin Setup Modal */}
-      <AnimatePresence>
-        {showInitialAdminSetup && platformAdminsLoaded && platformAdmins.length === 0 && onSetupInitialPlatformAdmin && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 sm:p-7 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-400 flex items-center justify-center">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-900">Initial Platform Admin</h3>
-                    <p className="text-[11px] text-slate-500">Fresh launch setup — no admins exist yet.</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowInitialAdminSetup(false)}
-                  className="text-xs font-bold text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-
-              {initAdminError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-bold">
-                  {initAdminError}
-                </div>
-              )}
-
-              <form
-                className="space-y-3"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setInitAdminError(null);
-                  const trimmedEmail = initAdminEmail.trim().toLowerCase();
-                  if (!trimmedEmail || !trimmedEmail.includes('@')) {
-                    setInitAdminError('Please enter a valid admin email address.');
-                    return;
-                  }
-                  if (initAdminPassword.length < 6) {
-                    setInitAdminError('Password must be at least 6 characters.');
-                    return;
-                  }
-                  if (initAdminPassword !== initAdminConfirm) {
-                    setInitAdminError('Passwords do not match.');
-                    return;
-                  }
-                  setIsSettingUpInitAdmin(true);
-                  try {
-                    const adminDisplayName = initAdminName.trim() || 'Platform Administrator';
-                    let fbUser: FirebaseUser | null = null;
-                    let emailSent = false;
-
-                    try {
-                      const res = await signUpWithFirebaseEmail(trimmedEmail, initAdminPassword, adminDisplayName);
-                      fbUser = res.user;
-                      emailSent = res.emailSent;
-                    } catch (fbErr: any) {
-                      const code = fbErr?.code || '';
-                      if (code === 'auth/email-already-in-use') {
-                        try {
-                          fbUser = await signInWithFirebaseEmail(trimmedEmail, initAdminPassword);
-                          if (!fbUser.emailVerified) {
-                            await sendFirebaseEmailVerification(fbUser).catch(() => {});
-                            emailSent = true;
-                          }
-                        } catch {
-                          setInitAdminError(
-                            'This email already exists in authentication with a different password. Use "Verify & Set Up with Google" below.'
-                          );
-                          setIsSettingUpInitAdmin(false);
-                          return;
-                        }
-                      } else if (code === 'auth/operation-not-allowed') {
-                        setInitAdminError(
-                          'Email/Password sign-up is disabled in Firebase Console. Enable it under Authentication > Sign-in method, or use "Verify & Set Up with Google" below.'
-                        );
-                        setIsSettingUpInitAdmin(false);
-                        return;
-                      } else {
-                        setInitAdminError(fbErr?.message || 'Could not send verification email.');
-                        setIsSettingUpInitAdmin(false);
-                        return;
-                      }
-                    }
-
-                    const isVerified = Boolean(fbUser?.emailVerified);
-                    await onSetupInitialPlatformAdmin(trimmedEmail, adminDisplayName, initAdminPassword, isVerified);
-                    setShowInitialAdminSetup(false);
-
-                    if (!isVerified && fbUser) {
-                      setEmail(trimmedEmail);
-                      setUnverifiedAccount({
-                        email: trimmedEmail,
-                        firebaseUser: fbUser,
-                        name: adminDisplayName,
-                      });
-                      setVerificationFeedback({
-                        type: 'info',
-                        msg: emailSent
-                          ? `Verification link sent to ${trimmedEmail}. Please verify your email before accessing the admin console.`
-                          : `Please verify ${trimmedEmail} before accessing the admin console.`,
-                      });
-                    }
-                  } catch (err: any) {
-                    setInitAdminError(err?.message || 'Failed to create Platform Admin.');
-                  } finally {
-                    setIsSettingUpInitAdmin(false);
-                  }
-                }}
-              >
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Admin Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={initAdminEmail}
-                    onChange={(e) => setInitAdminEmail(e.target.value)}
-                    placeholder="you@domain.com"
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-slate-900 outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Display Name</label>
-                  <input
-                    type="text"
-                    value={initAdminName}
-                    onChange={(e) => setInitAdminName(e.target.value)}
-                    placeholder="Platform Administrator"
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-slate-900 outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Password *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={initAdminPassword}
-                    onChange={(e) => setInitAdminPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-slate-900 outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Confirm Password *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={initAdminConfirm}
-                    onChange={(e) => setInitAdminConfirm(e.target.value)}
-                    placeholder="Re-enter password"
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-slate-900 outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isSettingUpInitAdmin}
-                  className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white rounded-xl text-xs font-extrabold cursor-pointer"
-                >
-                  {isSettingUpInitAdmin ? 'Sending Verification...' : 'Create Admin & Verify Email'}
-                </button>
-                <button
-                  type="button"
-                  disabled={isSettingUpInitAdmin}
-                  onClick={async () => {
-                    setInitAdminError(null);
-                    setIsSettingUpInitAdmin(true);
-                    try {
-                      const gUser = await signInWithGooglePopup();
-                      if (!gUser || !gUser.email || !gUser.emailVerified) {
-                        setInitAdminError('Google verification was cancelled or email is unverified.');
-                        return;
-                      }
-                      const gName = initAdminName.trim() || gUser.displayName || 'Platform Administrator';
-                      const gPass = initAdminPassword.length >= 6 ? initAdminPassword : '';
-                      await onSetupInitialPlatformAdmin(gUser.email.toLowerCase(), gName, gPass, true);
-                      setShowInitialAdminSetup(false);
-                    } catch (err: any) {
-                      setInitAdminError(err?.message || 'Failed to set up admin with Google.');
-                    } finally {
-                      setIsSettingUpInitAdmin(false);
-                    }
-                  }}
-                  className="w-full py-2.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  Verify & Set Up with Google
-                </button>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

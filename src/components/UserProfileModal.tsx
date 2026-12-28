@@ -19,8 +19,18 @@ import {
   Sun,
   Moon,
   Building2,
+  Phone,
+  MapPin,
+  FileText,
+  Globe,
+  Coins,
+  Pencil,
+  Plus,
+  Trash2,
+  Save,
 } from 'lucide-react';
 import { AuthUser, Employee, AssignedManager, AssignedBoss, Company } from '../types';
+import { WORLD_CURRENCIES, CALLING_CODE_OPTIONS, getCurrencyByCode } from '../utils/companyUtils';
 import {
   sendFirebaseEmailVerification,
   reloadFirebaseUser,
@@ -44,6 +54,21 @@ interface UserProfileModalProps {
     newPassword: string,
     oldPassword?: string
   ) => Promise<{ success: boolean; message: string }>;
+  onUpdateCompany?: (
+    companyId: string,
+    updates: {
+      name: string;
+      officialNumber: string;
+      additionalNumbers: string[];
+      email: string;
+      address: string;
+      description: string;
+      country: string;
+      currencyCode: string;
+      currencySymbol: string;
+      ownerDisplayName?: string;
+    }
+  ) => Promise<void>;
 }
 
 export default function UserProfileModal({
@@ -58,6 +83,7 @@ export default function UserProfileModal({
   currencyCode,
   onResetPassword,
   onChangePassword,
+  onUpdateCompany,
 }: UserProfileModalProps) {
   const sym = currencySymbol || company?.currencySymbol || '$';
   const codeLabel = currencyCode || company?.currencyCode || 'USD';
@@ -69,6 +95,38 @@ export default function UserProfileModal({
   const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
   const [resetErrorMsg, setResetErrorMsg] = useState<string | null>(null);
   const [resetCooldown, setResetCooldown] = useState(0);
+
+  // Company & Owner Profile editing state (Boss only)
+  const [isEditingCompany, setIsEditingCompany] = useState(false);
+  const [editOwnerName, setEditOwnerName] = useState('');
+  const [editCompanyName, setEditCompanyName] = useState('');
+  const [editOfficialNumber, setEditOfficialNumber] = useState('');
+  const [editAdditionalNumbers, setEditAdditionalNumbers] = useState<string[]>([]);
+  const [newExtraNumber, setNewExtraNumber] = useState('');
+  const [editCompanyEmail, setEditCompanyEmail] = useState('');
+  const [editCompanyAddress, setEditCompanyAddress] = useState('');
+  const [editCompanyDescription, setEditCompanyDescription] = useState('');
+  const [editCompanyCountry, setEditCompanyCountry] = useState('');
+  const [editCurrencyCode, setEditCurrencyCode] = useState('USD');
+  const [isSavingCompany, setIsSavingCompany] = useState(false);
+  const [companySaveMsg, setCompanySaveMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (isOpen && company && currentUser) {
+      setEditOwnerName(currentUser.name || '');
+      setEditCompanyName(company.name || '');
+      setEditOfficialNumber(company.officialNumber || '');
+      setEditAdditionalNumbers(Array.isArray(company.additionalNumbers) ? [...company.additionalNumbers] : []);
+      setNewExtraNumber('');
+      setEditCompanyEmail(company.email || '');
+      setEditCompanyAddress(company.address || '');
+      setEditCompanyDescription(company.description || '');
+      setEditCompanyCountry(company.country || '');
+      setEditCurrencyCode(company.currencyCode || 'USD');
+      setCompanySaveMsg(null);
+      setIsEditingCompany(false);
+    }
+  }, [isOpen, company, currentUser]);
 
   // Countdown timer for resending reset password email
   useEffect(() => {
@@ -235,6 +293,66 @@ export default function UserProfileModal({
     }
   };
 
+  const handleAddAdditionalNumber = () => {
+    const cleaned = newExtraNumber.trim().slice(0, 40);
+    if (!cleaned) return;
+    if (cleaned === editOfficialNumber.trim() || editAdditionalNumbers.includes(cleaned)) {
+      setCompanySaveMsg({ type: 'error', text: 'This phone number is already listed.' });
+      return;
+    }
+    if (editAdditionalNumbers.length >= 10) {
+      setCompanySaveMsg({ type: 'error', text: 'Maximum 10 additional phone numbers allowed.' });
+      return;
+    }
+    setCompanySaveMsg(null);
+    setEditAdditionalNumbers((prev) => [...prev, cleaned]);
+    setNewExtraNumber('');
+  };
+
+  const handleSaveCompanyProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!company || !onUpdateCompany) return;
+    setCompanySaveMsg(null);
+
+    const pendingExtra = newExtraNumber.trim().slice(0, 40);
+    const mergedExtras = pendingExtra
+      ? Array.from(new Set([...editAdditionalNumbers, pendingExtra]))
+      : editAdditionalNumbers;
+
+    setIsSavingCompany(true);
+    try {
+      const currency = getCurrencyByCode(editCurrencyCode);
+      await onUpdateCompany(company.id, {
+        name: editCompanyName,
+        officialNumber: editOfficialNumber,
+        additionalNumbers: mergedExtras,
+        email: editCompanyEmail,
+        address: editCompanyAddress,
+        description: editCompanyDescription,
+        country: editCompanyCountry,
+        currencyCode: currency.code,
+        currencySymbol: currency.symbol,
+        ownerDisplayName: editOwnerName,
+      });
+      setEditAdditionalNumbers(
+        mergedExtras.filter((n) => n.trim() && n.trim() !== editOfficialNumber.trim())
+      );
+      setNewExtraNumber('');
+      setIsEditingCompany(false);
+      setCompanySaveMsg({
+        type: 'success',
+        text: 'Company details and owner profile updated. Platform Admin view now reflects these changes.',
+      });
+    } catch (err: any) {
+      setCompanySaveMsg({
+        type: 'error',
+        text: err?.message || 'Failed to save company profile updates.',
+      });
+    } finally {
+      setIsSavingCompany(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
@@ -365,6 +483,346 @@ export default function UserProfileModal({
               </p>
             </div>
           </div>
+
+          {/* Company Information & Contact Numbers Editor (Company Owners / Bosses Only) */}
+          {currentUser.role === 'boss' && company && (
+            <div
+              className="p-4 sm:p-5 rounded-2xl bg-amber-50/50 border border-amber-200 shadow-2xs space-y-4"
+              id="owner-company-profile-section"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-amber-200/70 pb-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-slate-900 tracking-tight truncate">
+                      Company Information & Owners
+                    </h3>
+                    <p className="text-[11px] text-amber-800 font-medium font-mono">
+                      ID: {company.companyUserId} (Prefix Locked)
+                    </p>
+                  </div>
+                </div>
+                {onUpdateCompany && !isEditingCompany && (
+                  <button
+                    type="button"
+                    id="edit-company-profile-btn"
+                    onClick={() => {
+                      setCompanySaveMsg(null);
+                      setEditOwnerName(currentUser.name || '');
+                      setEditCompanyName(company.name || '');
+                      setEditOfficialNumber(company.officialNumber || '');
+                      setEditAdditionalNumbers(Array.isArray(company.additionalNumbers) ? [...company.additionalNumbers] : []);
+                      setNewExtraNumber('');
+                      setEditCompanyEmail(company.email || '');
+                      setEditCompanyAddress(company.address || '');
+                      setEditCompanyDescription(company.description || '');
+                      setEditCompanyCountry(company.country || '');
+                      setEditCurrencyCode(company.currencyCode || 'USD');
+                      setIsEditingCompany(true);
+                    }}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit Info</span>
+                  </button>
+                )}
+              </div>
+
+              {companySaveMsg && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-bold flex items-start gap-2 border ${
+                    companySaveMsg.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {companySaveMsg.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  )}
+                  <span>{companySaveMsg.text}</span>
+                </div>
+              )}
+
+              {isEditingCompany ? (
+                <form onSubmit={handleSaveCompanyProfile} className="space-y-3" id="edit-company-profile-form">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Your Owner Name
+                      </label>
+                      <input
+                        type="text"
+                        value={editOwnerName}
+                        onChange={(e) => setEditOwnerName(e.target.value)}
+                        maxLength={100}
+                        placeholder="Owner display name"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Company Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={120}
+                        value={editCompanyName}
+                        onChange={(e) => setEditCompanyName(e.target.value)}
+                        placeholder="Company name"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Primary Official Number *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        maxLength={40}
+                        value={editOfficialNumber}
+                        onChange={(e) => setEditOfficialNumber(e.target.value)}
+                        placeholder="+1 555 123 4567"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Official Company Email *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        maxLength={120}
+                        value={editCompanyEmail}
+                        onChange={(e) => setEditCompanyEmail(e.target.value)}
+                        placeholder="contact@company.com"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Country
+                      </label>
+                      <select
+                        value={editCompanyCountry}
+                        onChange={(e) => setEditCompanyCountry(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                      >
+                        <option value={editCompanyCountry || ''}>{editCompanyCountry || 'Select country'}</option>
+                        {CALLING_CODE_OPTIONS.map((opt) => (
+                          <option key={opt.countryCode} value={opt.country}>
+                            {opt.country} ({opt.callingCode})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                        Currency
+                      </label>
+                      <select
+                        value={editCurrencyCode}
+                        onChange={(e) => setEditCurrencyCode(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                      >
+                        {WORLD_CURRENCIES.map((cur) => (
+                          <option key={cur.code} value={cur.code}>
+                            {cur.code} ({cur.symbol}) — {cur.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Additional Phone Numbers */}
+                  <div className="p-3 bg-white rounded-xl border border-amber-200 space-y-2">
+                    <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Additional Phone Numbers ({editAdditionalNumbers.length}/10)</span>
+                    </label>
+                    {editAdditionalNumbers.length > 0 && (
+                      <div className="space-y-1.5">
+                        {editAdditionalNumbers.map((num, idx) => (
+                          <div key={`${num}-${idx}`} className="flex items-center gap-2">
+                            <input
+                              type="tel"
+                              maxLength={40}
+                              value={num}
+                              onChange={(e) => {
+                                const updated = [...editAdditionalNumbers];
+                                updated[idx] = e.target.value;
+                                setEditAdditionalNumbers(updated);
+                              }}
+                              className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:bg-white focus:border-amber-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditAdditionalNumbers((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                              title="Remove phone number"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="tel"
+                        maxLength={40}
+                        value={newExtraNumber}
+                        onChange={(e) => setNewExtraNumber(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddAdditionalNumber();
+                          }
+                        }}
+                        placeholder="Add another phone number..."
+                        className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:bg-white focus:border-amber-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddAdditionalNumber}
+                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                      Company Address
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={editCompanyAddress}
+                      onChange={(e) => setEditCompanyAddress(e.target.value)}
+                      placeholder="Full office address"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                      Company Description
+                    </label>
+                    <textarea
+                      rows={2}
+                      maxLength={1000}
+                      value={editCompanyDescription}
+                      onChange={(e) => setEditCompanyDescription(e.target.value)}
+                      placeholder="Short company description..."
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none resize-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingCompany(false);
+                        setCompanySaveMsg(null);
+                      }}
+                      className="px-3.5 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingCompany}
+                      className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingCompany ? 'Saving...' : 'Save Changes'}</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Company Name</span>
+                      <span className="font-bold text-slate-800 break-words">{company.name}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Official Email</span>
+                      <span className="font-bold text-slate-800 break-all">{company.email}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100 sm:col-span-2">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1 mb-1">
+                        <Phone className="w-3 h-3 text-amber-600" /> Contact Numbers
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-white font-mono text-[11px] font-bold">
+                          {company.officialNumber} (Primary)
+                        </span>
+                        {(company.additionalNumbers || []).map((num, idx) => (
+                          <span
+                            key={`${num}-${idx}`}
+                            className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-800 font-mono text-[11px] font-semibold"
+                          >
+                            {num}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                        <Globe className="w-3 h-3 text-slate-400" /> Country
+                      </span>
+                      <span className="font-bold text-slate-800">{company.country || '—'}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                        <Coins className="w-3 h-3 text-slate-400" /> Currency
+                      </span>
+                      <span className="font-bold text-slate-800">{company.currencyCode} ({company.currencySymbol})</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100 sm:col-span-2">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-slate-400" /> Address
+                      </span>
+                      <span className="font-bold text-slate-800 break-words">{company.address || '—'}</span>
+                    </div>
+                    {company.description && (
+                      <div className="p-2.5 bg-white rounded-xl border border-amber-100 sm:col-span-2">
+                        <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                          <FileText className="w-3 h-3 text-slate-400" /> Description
+                        </span>
+                        <span className="font-medium text-slate-700 break-words">{company.description}</span>
+                      </div>
+                    )}
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-100 sm:col-span-2">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1 mb-1">
+                        <Crown className="w-3 h-3 text-amber-500" /> Active Owners ({bosses.length})
+                      </span>
+                      <div className="space-y-1">
+                        {bosses.map((b) => (
+                          <div key={b.id} className="flex items-center justify-between gap-2 text-[11px] flex-wrap">
+                            <span className="font-bold text-slate-800">{b.name || 'Company Owner'}</span>
+                            <span className="font-mono text-slate-600 break-all">{b.email}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Salary Rate & Compensation Details (Hidden for boss and managers) */}
           {currentUser.role !== 'boss' && currentUser.role !== 'manager' && (

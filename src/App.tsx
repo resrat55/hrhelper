@@ -86,7 +86,6 @@ import {
   requestPasswordResetLink,
   provisionAndSendVerificationEmail,
   sendUserInvitationLink,
-  checkPlatformAdminsExistInDb,
 } from './firebase';
 import {
   fetchHealth,
@@ -1659,6 +1658,48 @@ export default function App() {
     deleteManagerFromDb(managerId).catch(console.error);
   };
 
+  // Helper to keep Company metadata (ownerEmail, ownerEmails, ownerName, email) synced with live bosses
+  const syncCompanyOwnersMetadata = async (
+    companyId: string | undefined,
+    updatedCompanyBosses: AssignedBoss[],
+    removedEmail?: string
+  ) => {
+    if (!companyId) return;
+    const company = companies.find((c) => c.id === companyId);
+    if (!company) return;
+
+    const ownerEmails = Array.from(
+      new Set(
+        updatedCompanyBosses
+          .map((b) => (b.email || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    ).slice(0, 20);
+
+    const primaryBoss =
+      updatedCompanyBosses.find(
+        (b) => b.email.toLowerCase().trim() === (company.ownerEmail || '').toLowerCase().trim()
+      ) || updatedCompanyBosses[0];
+
+    const removedLower = (removedEmail || '').trim().toLowerCase();
+    const companyEmailLower = (company.email || '').trim().toLowerCase();
+    const shouldUpdateCompanyEmail =
+      Boolean(removedLower) && companyEmailLower === removedLower && Boolean(primaryBoss?.email);
+
+    const updatedCompany: Company = {
+      ...company,
+      ownerEmail: primaryBoss ? primaryBoss.email.trim().toLowerCase() : '',
+      ownerName: primaryBoss ? (primaryBoss.name || primaryBoss.email) : '',
+      ownerEmails,
+      ownerEmailVerified: primaryBoss ? Boolean(primaryBoss.emailVerified) : false,
+      ...(shouldUpdateCompanyEmail ? { email: primaryBoss.email.trim().toLowerCase() } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+
+    setCompanies((prev) => prev.map((c) => (c.id === companyId ? updatedCompany : c)));
+    await syncCompanyToDb(updatedCompany).catch(() => {});
+  };
+
   // 14b. Boss Management: ALL owners/bosses are equal & removable (no permanent primary owner)
   const handleAddBoss = async (email: string, name?: string, password?: string) => {
     if (authUser?.role !== 'boss') {
@@ -1704,7 +1745,9 @@ export default function App() {
 
     await createBossViaApi(newBoss).catch(() => {});
     await syncBossToDb(newBoss);
+    const updatedCompanyBosses = deduplicateBosses([...sameCompanyBosses, newBoss]);
     setBosses((prev) => deduplicateBosses([...prev, newBoss]));
+    await syncCompanyOwnersMetadata(authUser.companyId, updatedCompanyBosses);
     return provResult;
   };
 
@@ -1715,9 +1758,17 @@ export default function App() {
     const target = bosses.find((b) => b.id === bossId);
     if (!target) return;
 
+    const targetCompanyId = target.companyId || authUser.companyId;
+    const remainingCompanyBosses = bosses.filter(
+      (b) =>
+        b.id !== bossId &&
+        (targetCompanyId ? b.companyId === targetCompanyId : !b.companyId)
+    );
+
     await deleteBossViaApi(bossId).catch(() => {});
     await deleteBossFromDb(bossId);
     setBosses((prev) => prev.filter((b) => b.id !== bossId));
+    await syncCompanyOwnersMetadata(targetCompanyId, remainingCompanyBosses, target.email);
 
     // If removing self, sign out cleanly
     if (
@@ -1728,6 +1779,113 @@ export default function App() {
       setAuthUser(null);
       setAuthScreen('login');
     }
+  };
+
+  // 14b2. Owner Profile & Company Information Editor (Company Name, Multiple Numbers, Address, etc.)
+  const handleUpdateCompanyProfile = async (
+    companyId: string,
+    updates: {
+      name: string;
+      officialNumber: string;
+      additionalNumbers: string[];
+      email: string;
+      address: string;
+      description: string;
+      country: string;
+      currencyCode: string;
+      currencySymbol: string;
+      ownerDisplayName?: string;
+    }
+  ) => {
+    if (authUser?.role !== 'boss' || authUser.companyId !== companyId) {
+      throw new Error('Unauthorized: Only an owner of this company can edit company details.');
+    }
+    const existing = companies.find((c) => c.id === companyId);
+    if (!existing) {
+      throw new Error('Company record not found.');
+    }
+
+    const cleanName = updates.name.trim().slice(0, 120);
+    const cleanNumber = updates.officialNumber.trim().slice(0, 40);
+    const cleanEmail = updates.email.trim().toLowerCase().slice(0, 120);
+    const cleanAddress = updates.address.trim().slice(0, 300);
+    const cleanDescription = updates.description.trim().slice(0, 1000);
+    const cleanCountry = updates.country.trim().slice(0, 80);
+    const cleanCurrencyCode = updates.currencyCode.trim().toUpperCase().slice(0, 10);
+    const cleanCurrencySymbol = updates.currencySymbol.trim().slice(0, 10);
+
+    if (!cleanName) throw new Error('Company name cannot be empty.');
+    if (!cleanNumber) throw new Error('Primary official phone number is required.');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid official company email address.');
+    }
+
+    const cleanAdditionalNumbers = Array.from(
+      new Set(
+        updates.additionalNumbers
+          .map((n) => n.trim().slice(0, 40))
+          .filter((n) => n.length > 0 && n !== cleanNumber)
+      )
+    ).slice(0, 10);
+
+    const activeCompanyBosses = bosses.filter((b) => b.companyId === companyId);
+    const ownerEmails = Array.from(
+      new Set(
+        activeCompanyBosses
+          .map((b) => (b.email || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    ).slice(0, 20);
+
+    const cleanOwnerName = updates.ownerDisplayName?.trim().slice(0, 100);
+    const matchingBoss = activeCompanyBosses.find(
+      (b) => b.email.toLowerCase().trim() === authUser.email.toLowerCase().trim()
+    );
+
+    if (cleanOwnerName && matchingBoss && matchingBoss.name !== cleanOwnerName) {
+      const updatedBoss: AssignedBoss = { ...matchingBoss, name: cleanOwnerName };
+      await syncBossToDb(updatedBoss);
+      setBosses((prev) => prev.map((b) => (b.id === matchingBoss.id ? updatedBoss : b)));
+      const updatedAuthUser: AuthUser = { ...authUser, name: cleanOwnerName };
+      setAuthUser(updatedAuthUser);
+      try {
+        localStorage.setItem('office_auth_user', JSON.stringify(updatedAuthUser));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    const primaryBoss =
+      activeCompanyBosses.find(
+        (b) => b.email.toLowerCase().trim() === (existing.ownerEmail || '').toLowerCase().trim()
+      ) || activeCompanyBosses[0];
+
+    const updatedOwnerName =
+      cleanOwnerName &&
+      primaryBoss &&
+      primaryBoss.email.toLowerCase().trim() === authUser.email.toLowerCase().trim()
+        ? cleanOwnerName
+        : primaryBoss?.name || existing.ownerName || '';
+
+    const updatedCompany: Company = {
+      ...existing,
+      name: cleanName,
+      officialNumber: cleanNumber,
+      additionalNumbers: cleanAdditionalNumbers,
+      email: cleanEmail,
+      address: cleanAddress || 'Not specified',
+      description: cleanDescription,
+      country: cleanCountry || existing.country,
+      currencyCode: cleanCurrencyCode || existing.currencyCode,
+      currencySymbol: cleanCurrencySymbol || existing.currencySymbol,
+      ownerEmail: primaryBoss ? primaryBoss.email.trim().toLowerCase() : existing.ownerEmail,
+      ownerName: updatedOwnerName,
+      ownerEmails: ownerEmails.length > 0 ? ownerEmails : existing.ownerEmails || [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    await syncCompanyToDb(updatedCompany);
+    setCompanies((prev) => prev.map((c) => (c.id === companyId ? updatedCompany : c)));
   };
 
   // 14c. Multi-Tenant Company Lifecycle Handlers (Owner Registration & Platform Admin Controls)
@@ -1772,6 +1930,7 @@ export default function App() {
     const newCompany: Company = {
       ...companyData,
       id: companyId,
+      ownerEmails: [ownerEmailClean],
       ownerEmailVerified: ownerVerified,
       ...(ownerVerifiedAt ? { emailVerifiedAt: ownerVerifiedAt } : {}),
       status: initialStatus,
@@ -1886,43 +2045,6 @@ export default function App() {
       } catch {}
       setAuthUser(null);
       setAuthScreen('login');
-    }
-  };
-
-  const handleSetupInitialPlatformAdmin = async (
-    email: string,
-    name: string,
-    newPassword: string,
-    verified: boolean = false
-  ) => {
-    const trimmedEmail = email.trim().toLowerCase();
-    const existsInDb = await checkPlatformAdminsExistInDb();
-    if (existsInDb) {
-      throw new Error('A Platform Admin already exists. Please sign in normally.');
-    }
-    const nowIso = new Date().toISOString();
-    const newAdmin: PlatformAdmin = {
-      id: `padmin-${Date.now()}`,
-      email: trimmedEmail,
-      name: name.trim() || 'Platform Administrator',
-      password: newPassword,
-      isPrimary: false,
-      needsPasswordSetup: false,
-      emailVerified: verified,
-      ...(verified ? { emailVerifiedAt: nowIso } : {}),
-      assignedAt: nowIso,
-      assignedBy: 'Initial Setup',
-    };
-    await syncPlatformAdminToDb(newAdmin);
-    setPlatformAdmins([newAdmin]);
-    if (verified) {
-      setAuthUser({
-        id: newAdmin.id,
-        name: newAdmin.name || 'Platform Administrator',
-        email: newAdmin.email,
-        role: 'platform_admin',
-        emailVerified: true,
-      });
     }
   };
 
@@ -2094,7 +2216,6 @@ export default function App() {
         bosses={bosses}
         companies={companies}
         platformAdmins={platformAdmins}
-        platformAdminsLoaded={platformAdminsLoaded}
         companiesLoaded={companiesLoaded}
         authNotice={authNotice}
         onClearAuthNotice={() => setAuthNotice(null)}
@@ -2102,7 +2223,6 @@ export default function App() {
         onRegister={handleRegisterEmployee}
         onOpenCompanyRegister={() => setAuthScreen('company_register')}
         onSetPlatformAdminPassword={handleSetPlatformAdminPassword}
-        onSetupInitialPlatformAdmin={handleSetupInitialPlatformAdmin}
       />
     );
   }
@@ -2331,6 +2451,8 @@ export default function App() {
               <PlatformAdminView
                 currentUser={authUser}
                 companies={companies}
+                bosses={bosses}
+                bossesLoaded={bossesLoaded}
                 platformAdmins={platformAdmins}
                 onApproveCompany={handleApproveCompany}
                 onSuspendCompany={handleSuspendCompany}
@@ -2464,6 +2586,7 @@ export default function App() {
         currencySymbol={activeCurrencySymbol}
         currencyCode={activeCurrencyCode}
         onResetPassword={handleResetPassword}
+        onUpdateCompany={handleUpdateCompanyProfile}
       />
 
       {/* Modern, Simple, Clean Footer */}

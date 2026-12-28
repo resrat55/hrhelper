@@ -27,8 +27,9 @@ import {
   User,
   KeyRound,
   Send,
+  Crown,
 } from 'lucide-react';
-import { Company, CompanyStatus, PlatformAdmin, AuthUser } from '../types';
+import { Company, CompanyStatus, PlatformAdmin, AuthUser, AssignedBoss } from '../types';
 import {
   PRIMARY_PLATFORM_ADMIN_EMAIL,
   CALLING_CODE_OPTIONS,
@@ -46,6 +47,8 @@ import {
 interface PlatformAdminViewProps {
   currentUser: AuthUser;
   companies: Company[];
+  bosses?: AssignedBoss[];
+  bossesLoaded?: boolean;
   platformAdmins: PlatformAdmin[];
   onApproveCompany: (companyId: string) => Promise<void> | void;
   onSuspendCompany: (companyId: string) => Promise<void> | void;
@@ -66,6 +69,8 @@ interface PlatformAdminViewProps {
 export default function PlatformAdminView({
   currentUser,
   companies,
+  bosses = [],
+  bossesLoaded = false,
   platformAdmins,
   onApproveCompany,
   onSuspendCompany,
@@ -185,18 +190,60 @@ export default function PlatformAdminView({
     return { total: companies.length, pending, approved, suspended };
   }, [companies]);
 
+  // Resolve live active owners strictly from Firestore bosses collection so removed owners never linger
+  const getCompanyOwners = (company: Company): Array<{ name: string; email: string; emailVerified?: boolean; emailVerifiedAt?: string }> => {
+    const liveBosses = bosses.filter((b) => b.companyId === company.id);
+    if (liveBosses.length > 0) {
+      const seen = new Set<string>();
+      return liveBosses
+        .filter((b) => {
+          const em = (b.email || '').trim().toLowerCase();
+          if (!em || seen.has(em)) return false;
+          seen.add(em);
+          return true;
+        })
+        .map((b) => ({
+          name: b.name || 'Company Owner',
+          email: b.email.trim().toLowerCase(),
+          emailVerified: Boolean(b.emailVerified),
+          emailVerifiedAt: b.emailVerifiedAt,
+        }));
+    }
+    if (bossesLoaded) {
+      return [];
+    }
+    const fallbackEmails = Array.from(
+      new Set([
+        ...(company.ownerEmails || []),
+        ...(company.ownerEmail ? [company.ownerEmail] : []),
+      ].map((e) => e.trim().toLowerCase()).filter(Boolean))
+    );
+    return fallbackEmails.map((em) => ({
+      name: em === (company.ownerEmail || '').trim().toLowerCase() ? (company.ownerName || 'Company Owner') : 'Company Owner',
+      email: em,
+      emailVerified: em === (company.ownerEmail || '').trim().toLowerCase() ? Boolean(company.ownerEmailVerified) : undefined,
+      emailVerifiedAt: em === (company.ownerEmail || '').trim().toLowerCase() ? company.emailVerifiedAt : undefined,
+    }));
+  };
+
   const filteredCompanies = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return companies
       .filter((c) => (statusFilter === 'all' ? true : c.status === statusFilter))
       .filter((c) => {
         if (!q) return true;
+        const activeOwners = getCompanyOwners(c);
+        const allNumbers = [c.officialNumber, ...(c.additionalNumbers || [])];
         return (
           c.name.toLowerCase().includes(q) ||
           c.companyUserId.toLowerCase().includes(q) ||
           c.email.toLowerCase().includes(q) ||
-          c.officialNumber.toLowerCase().includes(q) ||
-          (c.country || '').toLowerCase().includes(q)
+          allNumbers.some((num) => (num || '').toLowerCase().includes(q)) ||
+          activeOwners.some(
+            (o) => o.email.toLowerCase().includes(q) || o.name.toLowerCase().includes(q)
+          ) ||
+          (c.country || '').toLowerCase().includes(q) ||
+          (c.address || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
@@ -204,7 +251,7 @@ export default function PlatformAdminView({
         if (b.status === 'pending' && a.status !== 'pending') return 1;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-  }, [companies, statusFilter, searchTerm]);
+  }, [companies, bosses, bossesLoaded, statusFilter, searchTerm]);
 
   const handleCopy = async (value: string) => {
     try {
@@ -551,58 +598,128 @@ export default function PlatformAdminView({
                     </div>
 
                     {/* Metadata Details ONLY */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs text-slate-600">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate font-medium">{company.officialNumber}</span>
-                      </div>
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate font-medium">{company.email}</span>
-                        {company.ownerEmailVerified ? (
-                          <span
-                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0"
-                            title={company.emailVerifiedAt ? `Verified ${new Date(company.emailVerifiedAt).toLocaleString()}` : 'Email verified'}
-                          >
-                            <CheckCircle2 className="w-2.5 h-2.5" />
-                            Verified
-                          </span>
-                        ) : (
-                          <span
-                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded shrink-0"
-                            title="Added without email verification"
-                          >
-                            Unverified
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate font-medium">{company.country || '—'}</span>
-                      </div>
-                      <div className="flex items-center gap-2 min-w-0">
-                        <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate font-medium">{company.ownerName || company.ownerEmail}</span>
-                      </div>
-                      <div className="flex items-start gap-2 sm:col-span-2">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                        <span className="font-medium break-words">{company.address || '—'}</span>
-                      </div>
-                      {company.description && (
-                        <div className="flex items-start gap-2 sm:col-span-2">
-                          <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                          <span className="text-slate-500 break-words leading-relaxed">
-                            {company.description}
-                          </span>
+                    {(() => {
+                      const activeOwners = getCompanyOwners(company);
+                      const extraNumbers = (company.additionalNumbers || []).filter(
+                        (num) => num && num.trim() && num.trim() !== company.officialNumber.trim()
+                      );
+                      const companyEmailClean = (company.email || '').trim().toLowerCase();
+                      const legacyOwnerEmailClean = (company.ownerEmail || '').trim().toLowerCase();
+                      const isStaleRemovedOwnerEmail =
+                        bossesLoaded &&
+                        Boolean(companyEmailClean) &&
+                        companyEmailClean === legacyOwnerEmailClean &&
+                        !activeOwners.some((o) => o.email === companyEmailClean);
+                      const displayCompanyEmail = isStaleRemovedOwnerEmail
+                        ? activeOwners[0]?.email || '—'
+                        : company.email;
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 text-xs text-slate-600">
+                          <div className="flex items-start gap-2 min-w-0 sm:col-span-2">
+                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <span className="font-mono font-bold text-slate-800">{company.officialNumber}</span>
+                              {extraNumbers.map((num, idx) => (
+                                <span
+                                  key={`${num}-${idx}`}
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[11px] font-semibold text-slate-700"
+                                >
+                                  {num}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="truncate font-medium" title={displayCompanyEmail}>{displayCompanyEmail}</span>
+                          </div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="truncate font-medium">{company.country || '—'}</span>
+                          </div>
+                          <div className="flex items-start gap-2 sm:col-span-2">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                            <span className="font-medium break-words">{company.address || '—'}</span>
+                          </div>
+                          {company.description && (
+                            <div className="flex items-start gap-2 sm:col-span-2">
+                              <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                              <span className="text-slate-500 break-words leading-relaxed">
+                                {company.description}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Live Active Owners List (supports multiple owners, excludes removed owners) */}
+                          <div className="sm:col-span-2 mt-1 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                                <Crown className="w-3 h-3 text-amber-500" />
+                                Active {activeOwners.length === 1 ? 'Owner' : `Owners (${activeOwners.length})`}
+                              </span>
+                            </div>
+                            {activeOwners.length === 0 ? (
+                              <p className="text-[11px] font-medium text-amber-700">
+                                No active owner assigned.
+                              </p>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {activeOwners.map((owner) => (
+                                  <div
+                                    key={owner.email}
+                                    className="flex items-center justify-between gap-2 flex-wrap bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/70"
+                                  >
+                                    <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-900">
+                                        <User className="w-3 h-3 text-slate-400 shrink-0" />
+                                        {owner.name}
+                                      </span>
+                                      <span className="text-[11px] font-mono text-slate-600 break-all">
+                                        {owner.email}
+                                      </span>
+                                      {owner.emailVerified ? (
+                                        <span
+                                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0"
+                                          title={owner.emailVerifiedAt ? `Verified ${new Date(owner.emailVerifiedAt).toLocaleString()}` : 'Email verified'}
+                                        >
+                                          <CheckCircle2 className="w-2.5 h-2.5" />
+                                          Verified
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0"
+                                        >
+                                          Unverified
+                                        </span>
+                                      )}
+                                    </div>
+                                    {onSendInvitationLink && (
+                                      <button
+                                        type="button"
+                                        disabled={sendingInviteEmail === owner.email}
+                                        onClick={() => handleSendInvite(owner.email, owner.name)}
+                                        className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
+                                        title={`Send set-password invitation link to ${owner.email}`}
+                                      >
+                                        <Send className="w-2.5 h-2.5" />
+                                        <span>{sendingInviteEmail === owner.email ? 'Sending...' : 'Invite'}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Action Buttons */}
                   <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 flex-wrap">
                     <span className="text-[11px] text-slate-400 font-medium">
                       Added {new Date(company.createdAt).toLocaleDateString()}
+                      {company.updatedAt ? ` · Updated ${new Date(company.updatedAt).toLocaleDateString()}` : ''}
                     </span>
 
                     <div className="flex items-center gap-2">
@@ -645,19 +762,6 @@ export default function PlatformAdminView({
                         >
                           <PlayCircle className="w-3.5 h-3.5" />
                           <span>Reactivate</span>
-                        </button>
-                      )}
-
-                      {onSendInvitationLink && (
-                        <button
-                          type="button"
-                          disabled={sendingInviteEmail === company.ownerEmail}
-                          onClick={() => handleSendInvite(company.ownerEmail, company.ownerName)}
-                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer"
-                          title={`Send set-password invitation link to ${company.ownerEmail}`}
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>{sendingInviteEmail === company.ownerEmail ? 'Sending...' : 'Send Invite Link'}</span>
                         </button>
                       )}
 

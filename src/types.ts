@@ -9,6 +9,7 @@ export interface Company {
   companyIdSuffix: string; // Owner-customized second part
   name: string;
   officialNumber: string;
+  additionalNumbers?: string[]; // Additional company phone numbers managed by owners
   email: string;
   address: string;
   description: string;
@@ -17,11 +18,13 @@ export interface Company {
   currencySymbol: string;
   status: CompanyStatus;
   ownerEmail: string;
+  ownerEmails?: string[]; // All active owner emails kept in sync with assigned bosses
   ownerName: string;
   ownerEmailVerified?: boolean;
   emailVerifiedAt?: string;
   ownerAuthUid?: string;
   createdAt: string;
+  updatedAt?: string;
   approvedAt?: string;
   approvedBy?: string;
 }
