@@ -26,6 +26,7 @@ import {
   X,
   User,
   KeyRound,
+  Send,
 } from 'lucide-react';
 import { Company, CompanyStatus, PlatformAdmin, AuthUser } from '../types';
 import {
@@ -55,6 +56,11 @@ interface PlatformAdminViewProps {
   ) => Promise<Company>;
   onAddPlatformAdmin: (email: string, name?: string) => Promise<any> | void;
   onRemovePlatformAdmin: (adminId: string) => Promise<void> | void;
+  onSendInvitationLink?: (
+    email: string,
+    password?: string,
+    displayName?: string
+  ) => Promise<{ status: string; emailSent: boolean; message: string }>;
 }
 
 export default function PlatformAdminView({
@@ -67,6 +73,7 @@ export default function PlatformAdminView({
   onAddCompanyDirectly,
   onAddPlatformAdmin,
   onRemovePlatformAdmin,
+  onSendInvitationLink,
 }: PlatformAdminViewProps) {
   const [activeTab, setActiveTab] = useState<'companies' | 'admins'>('companies');
   const [statusFilter, setStatusFilter] = useState<'all' | CompanyStatus>('all');
@@ -95,10 +102,24 @@ export default function PlatformAdminView({
   const [adminEmail, setAdminEmail] = useState('');
   const [adminName, setAdminName] = useState('');
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [sendingInviteEmail, setSendingInviteEmail] = useState<string | null>(null);
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleSendInvite = async (targetEmail: string, displayName?: string) => {
+    if (!onSendInvitationLink) return;
+    setSendingInviteEmail(targetEmail);
+    try {
+      const res = await onSendInvitationLink(targetEmail, undefined, displayName);
+      showToast(res.emailSent ? 'success' : 'error', res.message || `Invitation link sent to ${targetEmail}.`);
+    } catch (err: any) {
+      showToast('error', err?.message || `Could not send invitation link to ${targetEmail}.`);
+    } finally {
+      setSendingInviteEmail(null);
+    }
   };
 
   const selectedCountryInfo = useMemo(
@@ -238,8 +259,8 @@ export default function PlatformAdminView({
       setAddCompanyError('Owner name is required.');
       return;
     }
-    if (newOwnerPassword.length < 6) {
-      setAddCompanyError('Initial owner password must be at least 6 characters.');
+    if (newOwnerPassword.trim().length > 0 && newOwnerPassword.trim().length < 6) {
+      setAddCompanyError('Initial owner password must be at least 6 characters (or leave blank to send a set-password link).');
       return;
     }
 
@@ -297,7 +318,7 @@ export default function PlatformAdminView({
       showToast(
         'success',
         res?.message ||
-          `Added ${trimmedEmail} as Platform Admin. Verification link sent — they must verify email and set password on first login.`
+          `Added ${trimmedEmail} as Platform Admin. An invitation link is emailed so they can set their own password.`
       );
     } catch (err: any) {
       setAdminError(err?.message || 'Could not add platform admin.');
@@ -627,6 +648,19 @@ export default function PlatformAdminView({
                         </button>
                       )}
 
+                      {onSendInvitationLink && (
+                        <button
+                          type="button"
+                          disabled={sendingInviteEmail === company.ownerEmail}
+                          onClick={() => handleSendInvite(company.ownerEmail, company.ownerName)}
+                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                          title={`Send set-password invitation link to ${company.ownerEmail}`}
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{sendingInviteEmail === company.ownerEmail ? 'Sending...' : 'Send Invite Link'}</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => setConfirmRemoveCompany(company)}
@@ -651,7 +685,7 @@ export default function PlatformAdminView({
               Add Platform Admin
             </h3>
             <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-              Authorize an admin by email only. On their first login, they will set their own password.
+              Authorize an admin by email only. An invitation link is emailed so they can set their own password.
             </p>
 
             <form onSubmit={handleAddAdminSubmit} className="mt-4 space-y-3">
@@ -752,27 +786,42 @@ export default function PlatformAdminView({
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const warning = isSelf
-                            ? `Remove your own Platform Admin account (${admin.email})? You will be signed out immediately.`
-                            : `Remove platform admin ${admin.email}?`;
-                          if (!window.confirm(warning)) return;
-                          try {
-                            await onRemovePlatformAdmin(admin.id);
-                            if (!isSelf) {
-                              showToast('success', `Removed platform admin ${admin.email}.`);
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        {onSendInvitationLink && (
+                          <button
+                            type="button"
+                            disabled={sendingInviteEmail === admin.email}
+                            onClick={() => handleSendInvite(admin.email, admin.name)}
+                            className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer w-fit"
+                            title={`Send set-password invitation link to ${admin.email}`}
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>{sendingInviteEmail === admin.email ? 'Sending...' : 'Send Invite Link'}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const warning = isSelf
+                              ? `Remove your own Platform Admin account (${admin.email})? You will be signed out immediately.`
+                              : `Remove platform admin ${admin.email}?`;
+                            if (!window.confirm(warning)) return;
+                            try {
+                              await onRemovePlatformAdmin(admin.id);
+                              if (!isSelf) {
+                                showToast('success', `Removed platform admin ${admin.email}.`);
+                              }
+                            } catch (err: any) {
+                              showToast('error', err?.message || 'Could not remove platform admin.');
                             }
-                          } catch (err: any) {
-                            showToast('error', err?.message || 'Could not remove platform admin.');
-                          }
-                        }}
-                        className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer w-fit"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Remove</span>
-                      </button>
+                          }}
+                          className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer w-fit"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })
@@ -981,17 +1030,18 @@ export default function PlatformAdminView({
 
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-1">
-                    <KeyRound className="w-3.5 h-3.5 text-slate-400" /> Owner Initial Password *
+                    <KeyRound className="w-3.5 h-3.5 text-slate-400" /> Owner Initial Password <span className="text-slate-400 font-normal">(Optional)</span>
                   </label>
                   <input
                     type="password"
                     value={newOwnerPassword}
                     onChange={(e) => setNewOwnerPassword(e.target.value)}
-                    placeholder="Min 6 characters"
+                    placeholder="Leave blank to email a set-password link"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium outline-none"
-                    required
-                    minLength={6}
                   />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Leave blank to let the owner set their own password via email invitation link.
+                  </p>
                 </div>
 
                 <div>

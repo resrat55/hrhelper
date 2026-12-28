@@ -40,6 +40,10 @@ interface LoginViewProps {
   bosses?: AssignedBoss[];
   companies?: Company[];
   platformAdmins?: PlatformAdmin[];
+  platformAdminsLoaded?: boolean;
+  companiesLoaded?: boolean;
+  authNotice?: string | null;
+  onClearAuthNotice?: () => void;
   onLogin: (user: AuthUser) => void;
   onRegister: (
     name: string,
@@ -60,6 +64,10 @@ export default function LoginView({
   bosses = INITIAL_BOSSES,
   companies = [],
   platformAdmins = [],
+  platformAdminsLoaded = false,
+  companiesLoaded = false,
+  authNotice = null,
+  onClearAuthNotice,
   onLogin,
   onRegister,
   onOpenCompanyRegister,
@@ -127,6 +135,13 @@ export default function LoginView({
     return () => clearInterval(interval);
   }, [resendCooldown]);
 
+  // Automatically close initial admin setup modal if another device registers an admin
+  useEffect(() => {
+    if (platformAdminsLoaded && platformAdmins.length > 0 && showInitialAdminSetup) {
+      setShowInitialAdminSetup(false);
+    }
+  }, [platformAdminsLoaded, platformAdmins.length, showInitialAdminSetup]);
+
   // Helper to safely get an employee's email regardless of legacy state
   const getEmployeeEmail = (emp: Employee): string => {
     if (emp.email && typeof emp.email === 'string') {
@@ -141,11 +156,31 @@ export default function LoginView({
     (c) => c.companyUserId.toUpperCase() === regCompanyUserId.trim().toUpperCase()
   );
 
+  // Check if an email belongs to any active role record in Firestore
+  const userExistsInSystem = (targetEmail: string): boolean => {
+    const clean = targetEmail.trim().toLowerCase();
+    if (!clean) return false;
+    return (
+      platformAdmins.some((a) => a.email.toLowerCase().trim() === clean) ||
+      bosses.some((b) => b.email.toLowerCase().trim() === clean) ||
+      managers.some((m) => m.email.toLowerCase().trim() === clean) ||
+      employees.some((emp) => getEmployeeEmail(emp) === clean)
+    );
+  };
+
   // Check if a company's status allows login
   const checkCompanyAllowed = (companyId?: string): { allowed: boolean; company?: Company; message?: string } => {
     if (!companyId) return { allowed: true };
     const company = companies.find((c) => c.id === companyId);
-    if (!company) return { allowed: true };
+    if (!company) {
+      if (companiesLoaded) {
+        return {
+          allowed: false,
+          message: 'This company no longer exists or has been removed.',
+        };
+      }
+      return { allowed: true };
+    }
     if (company.status === 'pending') {
       return {
         allowed: false,
@@ -187,6 +222,7 @@ export default function LoginView({
     if (matchedBoss) {
       const check = checkCompanyAllowed(matchedBoss.companyId);
       if (!check.allowed) {
+        logOutFirebase().catch(() => {});
         setErrorMsg(check.message || 'Company access unavailable.');
         return;
       }
@@ -209,6 +245,7 @@ export default function LoginView({
     if (matchedManager) {
       const check = checkCompanyAllowed(matchedManager.companyId);
       if (!check.allowed) {
+        logOutFirebase().catch(() => {});
         setErrorMsg(check.message || 'Company access unavailable.');
         return;
       }
@@ -235,6 +272,7 @@ export default function LoginView({
     if (matchedEmployee) {
       const check = checkCompanyAllowed(matchedEmployee.companyId);
       if (!check.allowed) {
+        logOutFirebase().catch(() => {});
         setErrorMsg(check.message || 'Company access unavailable.');
         return;
       }
@@ -251,10 +289,9 @@ export default function LoginView({
       return;
     }
 
-    // 4. Unrecognized account — direct user to Employee Register with Company User ID
-    setErrorMsg(
-      'No account found for this email. Please register under your company using your Company User ID.'
-    );
+    // 4. Orphaned or deleted account — sign out immediately so deleted Auth accounts cannot stay logged in
+    logOutFirebase().catch(() => {});
+    setErrorMsg('This account has been removed or no longer belongs to any active company.');
   };
 
   // Sign In submit handler with Firebase Auth and Email Verification check
@@ -273,24 +310,24 @@ export default function LoginView({
       return;
     }
 
-    // Check if email belongs to a delegated Platform Admin who still needs to set their own password
+    // Check if email belongs to a delegated Platform Admin who may still need to set a password
     const matchedDelegatedAdmin = platformAdmins.find(
       (a) =>
         a.email.toLowerCase().trim() === trimmedEmail &&
         (a.needsPasswordSetup || !a.password)
     );
-    if (matchedDelegatedAdmin) {
-      setIsSubmitting(false);
-      setPendingAdminSetup(matchedDelegatedAdmin);
-      setNewAdminPass(password && password.length >= 6 ? password : '');
-      setConfirmAdminPass('');
-      setAdminSetupError(null);
-      return;
-    }
 
-    // Try Firebase Authentication
+    // Try Firebase Authentication FIRST so invited users who already set a password via email link sign in directly
     try {
       const fbUser = await signInWithFirebaseEmail(trimmedEmail, password);
+
+      // Immediately reject and sign out deleted/removed accounts before verification checks
+      if (!userExistsInSystem(trimmedEmail)) {
+        await logOutFirebase().catch(() => {});
+        setErrorMsg('This account has been removed or no longer belongs to any active company.');
+        setIsSubmitting(false);
+        return;
+      }
 
       // Check if email has been verified via Firebase
       if (!fbUser.emailVerified) {
@@ -314,6 +351,19 @@ export default function LoginView({
     } catch (firebaseErr: any) {
       const errCode = firebaseErr?.code || '';
       const errMsg = firebaseErr?.message || '';
+
+      // If invited Platform Admin hasn't completed password setup yet, guide them to set their password
+      if (
+        matchedDelegatedAdmin &&
+        (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential' || errCode === 'auth/wrong-password')
+      ) {
+        setIsSubmitting(false);
+        setPendingAdminSetup(matchedDelegatedAdmin);
+        setNewAdminPass(password && password.length >= 6 ? password : '');
+        setConfirmAdminPass('');
+        setAdminSetupError(null);
+        return;
+      }
 
       // Check pre-seeded / local accounts if user is not in Firebase Auth yet
       if (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential') {
@@ -691,9 +741,10 @@ export default function LoginView({
         return;
       }
 
-      // 4. Unregistered email -> guide user to Employee Register with Company User ID
+      // 4. Orphaned/deleted or unregistered Google account — sign out immediately
+      await logOutFirebase().catch(() => {});
       setErrorMsg(
-        'No account found for this Google email. Please register under your company using the "Employee Register" tab and your Company User ID, or create a new company below.'
+        'This account has been removed or is not registered under any active company. Please register under your company using the "Employee Register" tab and your Company User ID, or create a new company below.'
       );
       setIsGoogleSigningIn(false);
     } catch {
@@ -801,6 +852,27 @@ export default function LoginView({
 
       {/* Main Card */}
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" id="login-card">
+        {authNotice && (
+          <div
+            className="mx-5 mt-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start justify-between gap-2.5 text-xs text-amber-900 font-semibold"
+            id="login-auth-notice-alert"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>{authNotice}</span>
+            </div>
+            {onClearAuthNotice && (
+              <button
+                type="button"
+                onClick={onClearAuthNotice}
+                className="text-amber-700 hover:text-amber-900 font-bold text-[11px] shrink-0 cursor-pointer"
+                aria-label="Dismiss notice"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
         {/* VIEW 0: FIRST-TIME PASSWORD SETUP FOR EMAIL-ADDED PLATFORM ADMIN */}
         {pendingAdminSetup ? (
           <div className="p-6 sm:p-8" id="platform-admin-setup-screen">
@@ -1399,8 +1471,8 @@ export default function LoginView({
             <span>Create / Register a New Company</span>
           </button>
 
-          {/* Fresh Launch: First-Time Platform Admin Setup (ONLY visible when zero platform admins exist) */}
-          {platformAdmins.length === 0 && onSetupInitialPlatformAdmin && (
+          {/* Fresh Launch: First-Time Platform Admin Setup (ONLY visible after Firestore confirms zero platform admins exist) */}
+          {platformAdminsLoaded && platformAdmins.length === 0 && onSetupInitialPlatformAdmin && (
             <button
               type="button"
               id="btn-setup-initial-platform-admin"
@@ -1423,7 +1495,7 @@ export default function LoginView({
 
       {/* First-Time Platform Admin Setup Modal */}
       <AnimatePresence>
-        {showInitialAdminSetup && platformAdmins.length === 0 && onSetupInitialPlatformAdmin && (
+        {showInitialAdminSetup && platformAdminsLoaded && platformAdmins.length === 0 && onSetupInitialPlatformAdmin && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 10 }}

@@ -597,7 +597,8 @@ export interface ProvisionVerificationResult {
 
 /**
  * Provisions a newly assigned user into a secondary Firebase Auth instance and dispatches
- * a real email verification link WITHOUT affecting the currently logged-in admin's session.
+ * a real Firebase invitation link (set-password email, same mechanism as Forgot Password)
+ * WITHOUT affecting the currently logged-in admin's session.
  */
 export async function provisionAndSendVerificationEmail(
   email: string,
@@ -609,7 +610,7 @@ export async function provisionAndSendVerificationEmail(
     return {
       status: 'failed',
       emailSent: false,
-      message: 'A valid email address is required to send verification.',
+      message: 'A valid email address is required to send the invitation link.',
     };
   }
 
@@ -625,71 +626,107 @@ export async function provisionAndSendVerificationEmail(
         // non-fatal
       }
     }
-    let emailSent = false;
+
+    let resetSent = false;
     try {
-      await sendEmailVerification(cred.user);
-      emailSent = true;
-    } catch (sendErr: any) {
-      console.warn('Secondary sendEmailVerification notice:', sendErr?.message || sendErr);
+      await sendPasswordResetEmail(provAuth, cleanEmail);
+      resetSent = true;
+    } catch (resetErr: any) {
+      console.warn('Secondary sendPasswordResetEmail notice:', resetErr?.message || resetErr);
     }
+
+    // Best-effort email verification dispatch for brand-new accounts
+    let verifySent = false;
+    if (!resetSent) {
+      try {
+        await sendEmailVerification(cred.user);
+        verifySent = true;
+      } catch (sendErr: any) {
+        console.warn('Secondary sendEmailVerification notice:', sendErr?.message || sendErr);
+      }
+    } else {
+      sendEmailVerification(cred.user).catch(() => {});
+    }
+
     await firebaseSignOut(provAuth).catch(() => {});
-    return emailSent
-      ? {
-          status: 'sent',
-          emailSent: true,
-          message: `Verification email sent to ${cleanEmail}. They must verify their email before signing in.`,
-        }
-      : {
-          status: 'failed',
-          emailSent: false,
-          message: `Account created for ${cleanEmail}, but the verification email could not be sent right now. They will be prompted to verify on first sign-in.`,
-        };
+    if (resetSent) {
+      return {
+        status: 'sent',
+        emailSent: true,
+        message: `Invitation & set-password link sent to ${cleanEmail}. Check inbox/spam to set password and sign in.`,
+      };
+    }
+    if (verifySent) {
+      return {
+        status: 'sent',
+        emailSent: true,
+        message: `Verification email sent to ${cleanEmail}. Use "Forgot Password" on sign-in if they need to set a new password.`,
+      };
+    }
+    return {
+      status: 'failed',
+      emailSent: false,
+      message: `Account prepared for ${cleanEmail}, but the invitation email could not be sent right now. Click "Send Invite Link" to retry.`,
+    };
   } catch (err: any) {
     const code = err?.code || '';
     if (code === 'auth/email-already-in-use') {
-      if (password && password.length >= 6) {
-        try {
-          const existing = await signInWithEmailAndPassword(provAuth, cleanEmail, password);
-          if (existing.user.emailVerified) {
-            await firebaseSignOut(provAuth).catch(() => {});
-            return {
-              status: 'already_verified',
-              emailSent: false,
-              message: `${cleanEmail} is already verified.`,
-            };
-          }
-          await sendEmailVerification(existing.user);
-          await firebaseSignOut(provAuth).catch(() => {});
+      // Existing Firebase Auth account: send a set-password / reset invitation link directly
+      try {
+        await sendPasswordResetEmail(provAuth, cleanEmail);
+        await firebaseSignOut(provAuth).catch(() => {});
+        return {
+          status: 'sent',
+          emailSent: true,
+          message: `Set-password invitation link sent to ${cleanEmail}.`,
+        };
+      } catch (resetErr: any) {
+        await firebaseSignOut(provAuth).catch(() => {});
+        if (resetErr?.code === 'auth/too-many-requests') {
           return {
-            status: 'sent',
-            emailSent: true,
-            message: `Verification email resent to ${cleanEmail}.`,
+            status: 'failed',
+            emailSent: false,
+            message: `Too many emails sent to ${cleanEmail}. Please wait a few minutes and try again.`,
           };
-        } catch {
-          await firebaseSignOut(provAuth).catch(() => {});
         }
+        return {
+          status: 'already_exists',
+          emailSent: false,
+          message: `${cleanEmail} already exists in authentication. Use "Forgot Password" on sign-in if they need a new password link.`,
+        };
       }
-      return {
-        status: 'already_exists',
-        emailSent: false,
-        message: `${cleanEmail} already exists in authentication. They will be required to verify their email on sign-in.`,
-      };
     }
     if (code === 'auth/operation-not-allowed') {
+      await firebaseSignOut(provAuth).catch(() => {});
       return {
         status: 'disabled',
         emailSent: false,
         message:
-          'Email/Password sign-up is disabled in Firebase Console. Enable it to send email verification links automatically; users can still verify via Google sign-in.',
+          'Email/Password sign-up is disabled in Firebase Console. Enable it under Authentication → Sign-in method to send set-password invitation links.',
+      };
+    }
+    if (code === 'auth/too-many-requests') {
+      await firebaseSignOut(provAuth).catch(() => {});
+      return {
+        status: 'failed',
+        emailSent: false,
+        message: 'Too many requests. Please wait a few minutes before sending another invitation link.',
       };
     }
     await firebaseSignOut(provAuth).catch(() => {});
     return {
       status: 'failed',
       emailSent: false,
-      message: err?.message || `Could not send verification email to ${cleanEmail}.`,
+      message: err?.message || `Could not send invitation link to ${cleanEmail}.`,
     };
   }
+}
+
+export const sendUserInvitationLink = provisionAndSendVerificationEmail;
+
+export async function checkPlatformAdminsExistInDb(): Promise<boolean> {
+  const snap = await getDocs(collection(db, COLLECTIONS.PLATFORM_ADMINS));
+  return !snap.empty;
 }
 
 export async function signInWithFirebaseEmail(

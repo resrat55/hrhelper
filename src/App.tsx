@@ -85,6 +85,8 @@ import {
   onAuthStateChanged,
   requestPasswordResetLink,
   provisionAndSendVerificationEmail,
+  sendUserInvitationLink,
+  checkPlatformAdminsExistInDb,
 } from './firebase';
 import {
   fetchHealth,
@@ -384,6 +386,12 @@ export default function App() {
 
   const [isDbLive, setIsDbLive] = useState(true);
   const [backendApiStatus, setBackendApiStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [employeesLoaded, setEmployeesLoaded] = useState(false);
+  const [managersLoaded, setManagersLoaded] = useState(false);
+  const [bossesLoaded, setBossesLoaded] = useState(false);
+  const [companiesLoaded, setCompaniesLoaded] = useState(false);
+  const [platformAdminsLoaded, setPlatformAdminsLoaded] = useState(false);
 
   // Verify full-stack backend health
   useEffect(() => {
@@ -501,10 +509,9 @@ export default function App() {
     const unsubscribe = subscribeToFirestore(
       (firestoreEmployees) => {
         setIsDbLive(true);
-        if (firestoreEmployees.length > 0) {
-          const nonDemo = firestoreEmployees.filter((emp) => !DEMO_EMPLOYEE_IDS.has(emp.id));
-          setEmployees(nonDemo);
-        }
+        const nonDemo = firestoreEmployees.filter((emp) => !DEMO_EMPLOYEE_IDS.has(emp.id));
+        setEmployees(nonDemo);
+        setEmployeesLoaded(true);
       },
       (firestoreAttendance) => {
         setIsDbLive(true);
@@ -535,27 +542,24 @@ export default function App() {
       },
       (firestoreManagers) => {
         setIsDbLive(true);
-        if (firestoreManagers) {
-          const nonDemo = firestoreManagers.filter(
-            (m) => !DEMO_MANAGER_IDS.has(m.id) && !DEMO_MANAGER_EMAILS.has(m.email?.toLowerCase())
-          );
-          setManagers((prev) => deduplicateManagers([...nonDemo, ...prev]));
-        }
+        const nonDemo = (firestoreManagers || []).filter(
+          (m) => !DEMO_MANAGER_IDS.has(m.id) && !DEMO_MANAGER_EMAILS.has(m.email?.toLowerCase())
+        );
+        setManagers(deduplicateManagers(nonDemo));
+        setManagersLoaded(true);
       }
     );
 
     const unsubscribeBosses = onBossesChange((firestoreBosses) => {
-      if (firestoreBosses && firestoreBosses.length > 0) {
-        setBosses((prev) => deduplicateBosses([...firestoreBosses, ...prev]));
-      }
+      setBosses(deduplicateBosses(firestoreBosses || []));
+      setBossesLoaded(true);
     });
 
     const unsubscribeCompanies = onCompaniesChange(
       (firestoreCompanies) => {
         setIsDbLive(true);
-        if (firestoreCompanies) {
-          setCompanies(deduplicateCompanies(firestoreCompanies));
-        }
+        setCompanies(deduplicateCompanies(firestoreCompanies || []));
+        setCompaniesLoaded(true);
       },
       (err) => console.warn('Companies subscription notice:', err)
     );
@@ -563,9 +567,8 @@ export default function App() {
     const unsubscribePlatformAdmins = onPlatformAdminsChange(
       (firestoreAdmins) => {
         setIsDbLive(true);
-        if (firestoreAdmins) {
-          setPlatformAdmins(deduplicatePlatformAdmins(firestoreAdmins));
-        }
+        setPlatformAdmins(deduplicatePlatformAdmins(firestoreAdmins || []));
+        setPlatformAdminsLoaded(true);
       },
       (err) => console.warn('Platform admins subscription notice:', err)
     );
@@ -573,19 +576,10 @@ export default function App() {
     const unsubscribeExpenses = onExpensesChange(
       (firestoreExpenses) => {
         setIsDbLive(true);
-        if (firestoreExpenses) {
-          setExpenses(firestoreExpenses);
-        }
+        setExpenses(firestoreExpenses || []);
       },
       (err) => console.warn('Expenses subscription notice:', err)
     );
-
-    // Also fetch initial bosses from backend Ktor / Express
-    fetchBossesFromApi().then((apiBosses) => {
-      if (apiBosses && apiBosses.length > 0) {
-        setBosses((prev) => deduplicateBosses([...prev, ...apiBosses]));
-      }
-    }).catch(() => {});
 
     // Listen to Firebase Auth state for automatic email verification sync
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
@@ -620,6 +614,88 @@ export default function App() {
       localStorage.removeItem('office_auth_user');
     }
   }, [authUser]);
+
+  // Live session revocation: kick out deleted users or users whose company was removed/suspended
+  useEffect(() => {
+    if (!authUser) return;
+    const emailLower = (authUser.email || '').trim().toLowerCase();
+
+    const forceSignOut = (reason: string) => {
+      logOutFirebase().catch(() => {});
+      localStorage.removeItem('office_auth_user');
+      setAuthNotice(reason);
+      setAuthUser(null);
+      setAuthScreen('login');
+    };
+
+    if (authUser.role === 'platform_admin') {
+      if (!platformAdminsLoaded) return;
+      const stillExists = platformAdmins.some((a) => a.email.toLowerCase().trim() === emailLower);
+      if (!stillExists) {
+        forceSignOut('Your Platform Admin account has been removed.');
+      }
+      return;
+    }
+
+    if (companiesLoaded && authUser.companyId) {
+      const comp = companies.find((c) => c.id === authUser.companyId);
+      if (!comp) {
+        forceSignOut('Your company workspace no longer exists or has been removed.');
+        return;
+      }
+      if (comp.status === 'suspended') {
+        forceSignOut(`"${comp.name}" has been suspended by the Platform Admin.`);
+        return;
+      }
+    }
+
+    if (authUser.role === 'boss' && bossesLoaded) {
+      const stillExists = bosses.some(
+        (b) =>
+          b.email.toLowerCase().trim() === emailLower &&
+          (!authUser.companyId || b.companyId === authUser.companyId)
+      );
+      if (!stillExists) {
+        forceSignOut('Your owner account has been removed from this company.');
+      }
+      return;
+    }
+
+    if (authUser.role === 'manager' && managersLoaded) {
+      const stillExists = managers.some(
+        (m) =>
+          m.email.toLowerCase().trim() === emailLower &&
+          (!authUser.companyId || m.companyId === authUser.companyId)
+      );
+      if (!stillExists) {
+        forceSignOut('Your manager account has been removed from this company.');
+      }
+      return;
+    }
+
+    if (authUser.role === 'employee' && employeesLoaded) {
+      const stillExists = employees.some(
+        (e) =>
+          (e.id === authUser.employeeId || (e.email || '').toLowerCase().trim() === emailLower) &&
+          (!authUser.companyId || e.companyId === authUser.companyId)
+      );
+      if (!stillExists) {
+        forceSignOut('Your employee account has been removed from this company.');
+      }
+    }
+  }, [
+    authUser,
+    platformAdmins,
+    platformAdminsLoaded,
+    companies,
+    companiesLoaded,
+    bosses,
+    bossesLoaded,
+    managers,
+    managersLoaded,
+    employees,
+    employeesLoaded,
+  ]);
 
   // Write to LocalStorage on changes
   useEffect(() => {
@@ -717,17 +793,21 @@ export default function App() {
     const safeName = name?.trim() || 'Staff Member';
     const trimmedEmail = (email || '').trim().toLowerCase();
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      throw new Error('A valid work email address is required to verify the new employee.');
+      throw new Error('A valid work email address is required to send the invitation link.');
     }
     const safePassword = (password || '').trim();
-    if (safePassword.length < 6) {
-      throw new Error('Initial password must be at least 6 characters long.');
+    if (safePassword && safePassword.length < 6) {
+      throw new Error('If provided, the initial password must be at least 6 characters long.');
     }
     const isFull = employeeType === 'full-time';
     const safeDesignation = designation?.trim() || (isFull ? 'Full-Time Staff' : 'Part-Time Staff');
     const computedAssignedShift = assignedShiftType || detectShiftType(dutyStartTime || '09:00', dutyEndTime || '18:00');
 
-    const provResult = await provisionAndSendVerificationEmail(trimmedEmail, safePassword, safeName);
+    const provResult = await provisionAndSendVerificationEmail(
+      trimmedEmail,
+      safePassword || undefined,
+      safeName
+    );
     const alreadyVerified = provResult.status === 'already_verified';
 
     const newEmp: Employee = {
@@ -1589,8 +1669,8 @@ export default function App() {
       throw new Error('A valid email address is required.');
     }
     const safePassword = (password || '').trim();
-    if (safePassword.length < 6) {
-      throw new Error('Initial password must be at least 6 characters long.');
+    if (safePassword && safePassword.length < 6) {
+      throw new Error('If provided, the initial password must be at least 6 characters long.');
     }
 
     const sameCompanyBosses = bosses.filter((b) =>
@@ -1601,7 +1681,11 @@ export default function App() {
     }
 
     const safeName = name?.trim() || 'Executive Boss';
-    const provResult = await provisionAndSendVerificationEmail(trimmedEmail, safePassword, safeName);
+    const provResult = await provisionAndSendVerificationEmail(
+      trimmedEmail,
+      safePassword || undefined,
+      safeName
+    );
     const alreadyVerified = provResult.status === 'already_verified';
 
     const newBoss: AssignedBoss = {
@@ -1752,6 +1836,7 @@ export default function App() {
     setMessages((prev) => prev.filter((m) => m.companyId !== companyId));
     setManagers((prev) => prev.filter((m) => m.companyId !== companyId));
     setBosses((prev) => prev.filter((b) => b.companyId !== companyId));
+    setExpenses((prev) => prev.filter((ex) => ex.companyId !== companyId));
   };
 
   // 14d. Platform Admin Management (Add/Remove by email with email verification; first-login password setup)
@@ -1811,6 +1896,10 @@ export default function App() {
     verified: boolean = false
   ) => {
     const trimmedEmail = email.trim().toLowerCase();
+    const existsInDb = await checkPlatformAdminsExistInDb();
+    if (existsInDb) {
+      throw new Error('A Platform Admin already exists. Please sign in normally.');
+    }
     const nowIso = new Date().toISOString();
     const newAdmin: PlatformAdmin = {
       id: `padmin-${Date.now()}`,
@@ -2005,6 +2094,10 @@ export default function App() {
         bosses={bosses}
         companies={companies}
         platformAdmins={platformAdmins}
+        platformAdminsLoaded={platformAdminsLoaded}
+        companiesLoaded={companiesLoaded}
+        authNotice={authNotice}
+        onClearAuthNotice={() => setAuthNotice(null)}
         onLogin={handleLogin}
         onRegister={handleRegisterEmployee}
         onOpenCompanyRegister={() => setAuthScreen('company_register')}
@@ -2245,6 +2338,7 @@ export default function App() {
                 onAddCompanyDirectly={(data, pass) => handleCreateCompany(data, pass, 'approved')}
                 onAddPlatformAdmin={handleAddPlatformAdmin}
                 onRemovePlatformAdmin={handleRemovePlatformAdmin}
+                onSendInvitationLink={sendUserInvitationLink}
               />
             </motion.div>
           ) : authUser.role === 'employee' ? (
@@ -2351,6 +2445,7 @@ export default function App() {
                 onAddExpense={handleAddExpense}
                 onUpdateExpense={handleUpdateExpense}
                 onDeleteExpense={handleDeleteExpense}
+                onSendInvitationLink={sendUserInvitationLink}
               />
             </motion.div>
           )}

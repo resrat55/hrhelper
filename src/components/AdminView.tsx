@@ -154,6 +154,11 @@ interface AdminViewProps {
   onAddExpense?: (expense: Omit<CompanyExpense, 'id' | 'companyId' | 'createdAt'>) => Promise<void> | void;
   onUpdateExpense?: (expense: CompanyExpense) => Promise<void> | void;
   onDeleteExpense?: (expenseId: string) => Promise<void> | void;
+  onSendInvitationLink?: (
+    email: string,
+    password?: string,
+    displayName?: string
+  ) => Promise<{ status: string; emailSent: boolean; message: string }>;
 }
 
 export default function AdminView({
@@ -192,6 +197,7 @@ export default function AdminView({
   onAddExpense,
   onUpdateExpense,
   onDeleteExpense,
+  onSendInvitationLink,
 }: AdminViewProps) {
   const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
   const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
@@ -216,6 +222,30 @@ export default function AdminView({
   const [assignBossSuccessMsg, setAssignBossSuccessMsg] = useState('');
   const [assignBossErrorMsg, setAssignBossErrorMsg] = useState('');
   const [bossToRemoveId, setBossToRemoveId] = useState<string>('');
+
+  // Invitation / Set-Password Link state
+  const [sendingInviteEmail, setSendingInviteEmail] = useState<string | null>(null);
+  const [inviteToast, setInviteToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const handleSendInviteLink = async (targetEmail: string, displayName?: string) => {
+    if (!onSendInvitationLink || !targetEmail) return;
+    setSendingInviteEmail(targetEmail);
+    try {
+      const res = await onSendInvitationLink(targetEmail, undefined, displayName);
+      setInviteToast({
+        type: res.emailSent ? 'success' : 'error',
+        message: res.message || `Invitation link sent to ${targetEmail}.`,
+      });
+    } catch (err: any) {
+      setInviteToast({
+        type: 'error',
+        message: err?.message || `Could not send invitation link to ${targetEmail}.`,
+      });
+    } finally {
+      setSendingInviteEmail(null);
+      setTimeout(() => setInviteToast(null), 4500);
+    }
+  };
 
   // Advance Requests Time-based sorting, filtering & view mode
   const [advanceTimeSort, setAdvanceTimeSort] = useState<'newest' | 'oldest' | 'amount-high' | 'amount-low'>('newest');
@@ -691,11 +721,11 @@ export default function AdminView({
     const trimmedPassword = newEmpPassword.trim();
 
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setAddEmpErrorMsg('A valid work email address is required so we can send email verification.');
+      setAddEmpErrorMsg('A valid work email address is required so we can send an invitation link.');
       return;
     }
-    if (trimmedPassword.length < 6) {
-      setAddEmpErrorMsg('Initial password must be at least 6 characters long.');
+    if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+      setAddEmpErrorMsg('Initial password must be at least 6 characters (or leave blank to email a set-password link).');
       return;
     }
 
@@ -720,7 +750,7 @@ export default function AdminView({
           newEmpType === 'part-time' ? newEmpBreakEnd : undefined
         );
         setAddEmpSuccessMsg(
-          res?.message || `Created ${newEmpName.trim()} and sent a verification email to ${trimmedEmail}.`
+          res?.message || `Created ${newEmpName.trim()} and sent an invitation link to ${trimmedEmail}.`
         );
         setTimeout(() => setAddEmpSuccessMsg(''), 6000);
         setNewEmpName('');
@@ -1415,13 +1445,11 @@ export default function AdminView({
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password (Min 6 chars) *</label>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password (Optional)</label>
                           <input
                             type="password"
                             id="new-employee-password-input"
-                            placeholder="Min 6 characters"
-                            required
-                            minLength={6}
+                            placeholder="Leave blank to email set-password link"
                             className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
                             value={newEmpPassword}
                             onChange={(e) => setNewEmpPassword(e.target.value)}
@@ -1898,7 +1926,19 @@ export default function AdminView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
+                      {!isBossView && onSendInvitationLink && focusedEmployee.email && (
+                        <button
+                          type="button"
+                          disabled={sendingInviteEmail === focusedEmployee.email}
+                          onClick={() => handleSendInviteLink(focusedEmployee.email, focusedEmployee.name)}
+                          className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                          title={`Send set-password invitation link to ${focusedEmployee.email}`}
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{sendingInviteEmail === focusedEmployee.email ? 'Sending...' : 'Send Invite Link'}</span>
+                        </button>
+                      )}
                       {/* Suspend / Reactivate Action Toggle */}
                       {!isBossView && onToggleEmployeeStatus && (
                         focusedEmployee.status === 'suspended' ? (
@@ -4250,15 +4290,29 @@ export default function AdminView({
                               </button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setManagerToRemoveId(mgr.id)}
-                              className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ml-auto cursor-pointer"
-                              title="Revoke manager access"
-                            >
-                              <UserX className="w-3.5 h-3.5" />
-                              <span>Remove Manager</span>
-                            </button>
+                            <div className="inline-flex items-center gap-2 justify-end flex-wrap">
+                              {onSendInvitationLink && (
+                                <button
+                                  type="button"
+                                  disabled={sendingInviteEmail === mgr.email}
+                                  onClick={() => handleSendInviteLink(mgr.email, mgr.name)}
+                                  className="px-3 py-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 border border-indigo-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                                  title={`Send set-password invitation link to ${mgr.email}`}
+                                >
+                                  <Send className="w-3.5 h-3.5" />
+                                  <span>{sendingInviteEmail === mgr.email ? 'Sending...' : 'Send Invite Link'}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setManagerToRemoveId(mgr.id)}
+                                className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                                title="Revoke manager access"
+                              >
+                                <UserX className="w-3.5 h-3.5" />
+                                <span>Remove Manager</span>
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -4329,8 +4383,8 @@ export default function AdminView({
                   setAssignBossErrorMsg('Please enter a valid email address.');
                   return;
                 }
-                if (trimmedPassword.length < 6) {
-                  setAssignBossErrorMsg('Initial password must be at least 6 characters long.');
+                if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+                  setAssignBossErrorMsg('Initial password must be at least 6 characters (or leave blank to email a set-password link).');
                   return;
                 }
 
@@ -4341,9 +4395,9 @@ export default function AdminView({
 
                 if (onAddBoss) {
                   try {
-                    const res: any = await onAddBoss(trimmedEmail, trimmedName || undefined, trimmedPassword);
+                    const res: any = await onAddBoss(trimmedEmail, trimmedName || undefined, trimmedPassword || undefined);
                     setAssignBossSuccessMsg(
-                      res?.message || `Appointed ${trimmedName || trimmedEmail} and sent a verification email.`
+                      res?.message || `Appointed ${trimmedName || trimmedEmail} and sent an invitation link.`
                     );
                     setAssignBossEmail('');
                     setAssignBossName('');
@@ -4388,15 +4442,13 @@ export default function AdminView({
 
               <div className="md:col-span-3">
                 <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Initial Password <span className="text-rose-500">*</span>
+                  Initial Password <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
                 <input
                   type="password"
-                  required
-                  minLength={6}
                   value={assignBossPassword}
                   onChange={(e) => setAssignBossPassword(e.target.value)}
-                  placeholder="Min 6 characters"
+                  placeholder="Blank = email set-password link"
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
                 />
               </div>
@@ -4534,15 +4586,29 @@ export default function AdminView({
                                 </button>
                               </div>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setBossToRemoveId(boss.id)}
-                                className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ml-auto cursor-pointer"
-                                title="Revoke executive owner access"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Remove Owner</span>
-                              </button>
+                              <div className="inline-flex items-center gap-2 justify-end flex-wrap">
+                                {onSendInvitationLink && (
+                                  <button
+                                    type="button"
+                                    disabled={sendingInviteEmail === boss.email}
+                                    onClick={() => handleSendInviteLink(boss.email, boss.name)}
+                                    className="px-3 py-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 border border-indigo-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                                    title={`Send set-password invitation link to ${boss.email}`}
+                                  >
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>{sendingInviteEmail === boss.email ? 'Sending...' : 'Send Invite Link'}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setBossToRemoveId(boss.id)}
+                                  className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                                  title="Revoke executive owner access"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove Owner</span>
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -4555,6 +4621,29 @@ export default function AdminView({
           </div>
         </div>
       )}
+
+      {/* Floating Invite Link Toast */}
+      <AnimatePresence>
+        {inviteToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className={`fixed top-20 right-4 z-50 px-4 py-3 rounded-xl shadow-lg border text-xs font-bold flex items-center gap-2 max-w-md ${
+              inviteToast.type === 'success'
+                ? 'bg-emerald-900 text-emerald-50 border-emerald-700'
+                : 'bg-rose-900 text-rose-50 border-rose-700'
+            }`}
+          >
+            {inviteToast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{inviteToast.message}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
