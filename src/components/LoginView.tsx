@@ -18,9 +18,11 @@ import {
   MailCheck,
   ArrowLeft,
   KeyRound,
+  Building2,
+  Coins,
 } from 'lucide-react';
-import { Employee, AuthUser, AssignedManager, AssignedBoss } from '../types';
-import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, INITIAL_BOSSES, DEMO_MANAGER_EMAILS } from '../utils';
+import { Employee, AuthUser, AssignedManager, AssignedBoss, Company, PlatformAdmin } from '../types';
+import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, INITIAL_BOSSES, DEMO_MANAGER_EMAILS, PRIMARY_PLATFORM_ADMIN_EMAIL } from '../utils';
 import {
   signInWithGooglePopup,
   signUpWithFirebaseEmail,
@@ -36,16 +38,31 @@ interface LoginViewProps {
   employees: Employee[];
   managers?: AssignedManager[];
   bosses?: AssignedBoss[];
+  companies?: Company[];
+  platformAdmins?: PlatformAdmin[];
   onLogin: (user: AuthUser) => void;
-  onRegister: (name: string, email: string, password: string, employeeType: 'part-time' | 'full-time') => void;
+  onRegister: (
+    name: string,
+    email: string,
+    password: string,
+    employeeType: 'part-time' | 'full-time',
+    companyId?: string,
+    companyUserId?: string
+  ) => void;
+  onOpenCompanyRegister?: () => void;
+  onSetPlatformAdminPassword?: (adminId: string, email: string, newPassword: string) => Promise<void>;
 }
 
 export default function LoginView({
   employees,
   managers = DEFAULT_MANAGERS,
   bosses = INITIAL_BOSSES,
+  companies = [],
+  platformAdmins = [],
   onLogin,
   onRegister,
+  onOpenCompanyRegister,
+  onSetPlatformAdminPassword,
 }: LoginViewProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
 
@@ -62,6 +79,13 @@ export default function LoginView({
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regCompanyUserId, setRegCompanyUserId] = useState('');
+
+  // First-time password setup state for email-added Platform Admins
+  const [pendingAdminSetup, setPendingAdminSetup] = useState<PlatformAdmin | null>(null);
+  const [newAdminPass, setNewAdminPass] = useState('');
+  const [confirmAdminPass, setConfirmAdminPass] = useState('');
+  const [adminSetupError, setAdminSetupError] = useState<string | null>(null);
 
   // Forgot password state
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -101,18 +125,70 @@ export default function LoginView({
     return `${safeName}@company.com`;
   };
 
+  // Helper to resolve matched company from Company User ID typed during employee registration
+  const matchedRegCompany = companies.find(
+    (c) => c.companyUserId.toUpperCase() === regCompanyUserId.trim().toUpperCase()
+  );
+
+  // Check if a company's status allows login
+  const checkCompanyAllowed = (companyId?: string): { allowed: boolean; company?: Company; message?: string } => {
+    if (!companyId) return { allowed: true };
+    const company = companies.find((c) => c.id === companyId);
+    if (!company) return { allowed: true };
+    if (company.status === 'pending') {
+      return {
+        allowed: false,
+        company,
+        message: `"${company.name}" is still pending approval from the Platform Admin. Please try signing in once approved.`,
+      };
+    }
+    if (company.status === 'suspended') {
+      return {
+        allowed: false,
+        company,
+        message: `"${company.name}" is currently suspended by the Platform Admin. Please contact support.`,
+      };
+    }
+    return { allowed: true, company };
+  };
+
   // Helper to complete user login and resolve their role
   const completeLogin = (verified: boolean, fbUid?: string) => {
     const trimmedEmail = email.trim().toLowerCase() || unverifiedAccount?.email.toLowerCase() || '';
 
-    // 1. Check Executive (Boss) Account & Appointed Bosses
-    const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
-    if (trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
+    // 0. Check Main Platform Admin (proyocollection@gmail.com) & Delegated Platform Admins
+    const matchedPlatformAdmin = platformAdmins.find(
+      (a) => a.email.toLowerCase().trim() === trimmedEmail
+    );
+    if (
+      trimmedEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase() ||
+      matchedPlatformAdmin
+    ) {
       onLogin({
-        id: fbUid || matchedBoss?.id || DEFAULT_EXECUTIVE_ACCOUNT.id,
-        name: matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
-        email: matchedBoss?.email || DEFAULT_EXECUTIVE_ACCOUNT.email,
+        id: fbUid || matchedPlatformAdmin?.id || 'platform-admin-primary',
+        name: matchedPlatformAdmin?.name || 'Platform Administrator',
+        email: matchedPlatformAdmin?.email || PRIMARY_PLATFORM_ADMIN_EMAIL,
+        role: 'platform_admin',
+        emailVerified: verified,
+      });
+      return;
+    }
+
+    // 1. Check Company Executive (Boss) Account & Appointed Bosses
+    const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
+    if (matchedBoss) {
+      const check = checkCompanyAllowed(matchedBoss.companyId);
+      if (!check.allowed) {
+        setErrorMsg(check.message || 'Company access unavailable.');
+        return;
+      }
+      onLogin({
+        id: fbUid || matchedBoss.id,
+        name: matchedBoss.name || 'Company Owner',
+        email: matchedBoss.email,
         role: 'boss',
+        companyId: matchedBoss.companyId,
+        companyUserId: matchedBoss.companyUserId || check.company?.companyUserId,
         emailVerified: verified,
       });
       return;
@@ -123,8 +199,13 @@ export default function LoginView({
       (m) => m.email.toLowerCase().trim() === trimmedEmail
     );
     if (matchedManager) {
+      const check = checkCompanyAllowed(matchedManager.companyId);
+      if (!check.allowed) {
+        setErrorMsg(check.message || 'Company access unavailable.');
+        return;
+      }
       const matchedEmployee = employees.find(
-        (emp) => getEmployeeEmail(emp) === trimmedEmail
+        (emp) => getEmployeeEmail(emp) === trimmedEmail && (!matchedManager.companyId || emp.companyId === matchedManager.companyId)
       );
       onLogin({
         id: fbUid || matchedManager.id,
@@ -132,6 +213,8 @@ export default function LoginView({
         email: matchedManager.email,
         role: 'manager',
         employeeId: matchedEmployee?.id,
+        companyId: matchedManager.companyId || matchedEmployee?.companyId,
+        companyUserId: matchedManager.companyUserId || check.company?.companyUserId,
         emailVerified: verified,
       });
       return;
@@ -142,29 +225,28 @@ export default function LoginView({
       (emp) => getEmployeeEmail(emp) === trimmedEmail
     );
     if (matchedEmployee) {
+      const check = checkCompanyAllowed(matchedEmployee.companyId);
+      if (!check.allowed) {
+        setErrorMsg(check.message || 'Company access unavailable.');
+        return;
+      }
       onLogin({
         id: fbUid || matchedEmployee.id,
         name: matchedEmployee.name || 'Staff Member',
         email: matchedEmployee.email || getEmployeeEmail(matchedEmployee),
         role: 'employee',
         employeeId: matchedEmployee.id,
+        companyId: matchedEmployee.companyId,
+        companyUserId: matchedEmployee.companyUserId || check.company?.companyUserId,
         emailVerified: verified,
       });
       return;
     }
 
-    // 4. Default: New verified employee registered in system
-    const newEmpId = `emp-${Date.now()}`;
-    const nameToUse = unverifiedAccount?.name || trimmedEmail.split('@')[0] || 'Staff Member';
-    onRegister(nameToUse, trimmedEmail, password || 'password123', 'part-time');
-    onLogin({
-      id: fbUid || newEmpId,
-      name: nameToUse,
-      email: trimmedEmail,
-      role: 'employee',
-      employeeId: newEmpId,
-      emailVerified: verified,
-    });
+    // 4. Unrecognized account — direct user to Employee Register with Company User ID
+    setErrorMsg(
+      'No account found for this email. Please register under your company using your Company User ID.'
+    );
   };
 
   // Sign In submit handler with Firebase Auth and Email Verification check
@@ -180,6 +262,22 @@ export default function LoginView({
     if (DEMO_MANAGER_EMAILS.has(trimmedEmail)) {
       setErrorMsg('This demo account is deactivated.');
       setIsSubmitting(false);
+      return;
+    }
+
+    // Check if email belongs to a delegated Platform Admin who still needs to set their own password
+    const matchedDelegatedAdmin = platformAdmins.find(
+      (a) =>
+        a.email.toLowerCase().trim() === trimmedEmail &&
+        !a.isPrimary &&
+        (a.needsPasswordSetup || !a.password)
+    );
+    if (matchedDelegatedAdmin) {
+      setIsSubmitting(false);
+      setPendingAdminSetup(matchedDelegatedAdmin);
+      setNewAdminPass(password && password.length >= 6 ? password : '');
+      setConfirmAdminPass('');
+      setAdminSetupError(null);
       return;
     }
 
@@ -213,9 +311,12 @@ export default function LoginView({
       // Check pre-seeded / local accounts if user is not in Firebase Auth yet
       if (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential') {
         const storedExecutivePass = localStorage.getItem('office_executive_password');
+        const matchedPlatformAdmin = platformAdmins.find((a) => a.email.toLowerCase().trim() === trimmedEmail);
+        const isPrimaryAdmin = trimmedEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase();
+        const expectedPlatformPass = matchedPlatformAdmin?.password || storedExecutivePass || 'password123';
+
         const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
-        const isBoss = trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss;
-        const expectedBossPass = matchedBoss?.password || storedExecutivePass || 'password123';
+        const expectedBossPass = matchedBoss?.password || 'password123';
 
         const matchedManager = managers.find((m) => m.email.toLowerCase().trim() === trimmedEmail);
         const matchedEmployee = employees.find((emp) => getEmployeeEmail(emp) === trimmedEmail);
@@ -223,14 +324,20 @@ export default function LoginView({
         const expectedEmpPass = matchedEmployee?.password || 'password123';
 
         const passwordMatchesLocal =
-          (isBoss && password === expectedBossPass) ||
+          ((isPrimaryAdmin || matchedPlatformAdmin) && password === expectedPlatformPass) ||
+          (matchedBoss && password === expectedBossPass) ||
           (matchedManager && password === expectedManagerPass) ||
           (matchedEmployee && password === expectedEmpPass);
 
         if (passwordMatchesLocal) {
           // Account exists in system records! Automatically provision into Firebase Auth and send verification link
           try {
-            const displayName = matchedBoss?.name || matchedManager?.name || matchedEmployee?.name || 'User';
+            const displayName =
+              matchedPlatformAdmin?.name ||
+              matchedBoss?.name ||
+              matchedManager?.name ||
+              matchedEmployee?.name ||
+              'User';
             const { user: newFbUser } = await signUpWithFirebaseEmail(trimmedEmail, password, displayName);
             setIsSubmitting(false);
             setUnverifiedAccount({
@@ -240,17 +347,15 @@ export default function LoginView({
             });
             setVerificationFeedback({
               type: 'info',
-              msg: `A Firebase email verification link has been sent to ${trimmedEmail}. Please verify your email before entering.`,
+              msg: `A verification link has been sent to ${trimmedEmail}. Please verify your email before entering.`,
             });
             return;
           } catch (signUpErr: any) {
             if (signUpErr?.code === 'auth/operation-not-allowed') {
-              // Firebase Email/Password not enabled in console yet; allow local entry
               completeLogin(false);
               setIsSubmitting(false);
               return;
             }
-            // If sign-up fails because email is already registered in Firebase with another pass:
             setErrorMsg('Invalid password. If you registered previously, please verify your password or use "Forgot Password".');
             setIsSubmitting(false);
             return;
@@ -265,12 +370,11 @@ export default function LoginView({
         setIsSubmitting(false);
         return;
       } else if (errCode === 'auth/operation-not-allowed') {
-        // Fallback for pre-configured accounts if Firebase Email/Pass provider is disabled
         const storedExecutivePass = localStorage.getItem('office_executive_password');
-        const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === trimmedEmail);
-        const isBoss = trimmedEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss;
-        const expectedBossPass = matchedBoss?.password || storedExecutivePass || 'password123';
-        if (isBoss && password === expectedBossPass) {
+        const matchedPlatformAdmin = platformAdmins.find((a) => a.email.toLowerCase().trim() === trimmedEmail);
+        const isPrimaryAdmin = trimmedEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase();
+        const expectedPlatformPass = matchedPlatformAdmin?.password || storedExecutivePass || 'password123';
+        if ((isPrimaryAdmin || matchedPlatformAdmin) && password === expectedPlatformPass) {
           completeLogin(false);
           setIsSubmitting(false);
           return;
@@ -292,6 +396,60 @@ export default function LoginView({
     }
   };
 
+  // First-time password setup handler for delegated Platform Admins added by email only
+  const handlePlatformAdminPasswordSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingAdminSetup) return;
+    setAdminSetupError(null);
+
+    if (newAdminPass.length < 6) {
+      setAdminSetupError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (newAdminPass !== confirmAdminPass) {
+      setAdminSetupError('Passwords do not match.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      let fbUid: string | undefined;
+      try {
+        const { user: fbUser } = await signUpWithFirebaseEmail(
+          pendingAdminSetup.email,
+          newAdminPass,
+          pendingAdminSetup.name || 'Platform Admin'
+        );
+        fbUid = fbUser.uid;
+      } catch (fbErr: any) {
+        if (fbErr?.code === 'auth/email-already-in-use') {
+          try {
+            const existing = await signInWithFirebaseEmail(pendingAdminSetup.email, newAdminPass);
+            fbUid = existing.uid;
+          } catch {
+            // allow proceeding with app-level password update if already registered under another provider
+          }
+        }
+      }
+
+      if (onSetPlatformAdminPassword) {
+        await onSetPlatformAdminPassword(pendingAdminSetup.id, pendingAdminSetup.email, newAdminPass);
+      }
+
+      onLogin({
+        id: fbUid || pendingAdminSetup.id,
+        name: pendingAdminSetup.name || 'Platform Admin',
+        email: pendingAdminSetup.email,
+        role: 'platform_admin',
+        emailVerified: true,
+      });
+    } catch (err: any) {
+      setAdminSetupError(err?.message || 'Failed to save password. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   // Register submit handler with Firebase Auth and instant verification email dispatch
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -301,9 +459,26 @@ export default function LoginView({
     const trimmedEmail = regEmail.trim().toLowerCase();
     const trimmedName = regName.trim();
     const trimmedPass = regPassword.trim();
+    const trimmedCompanyUid = regCompanyUserId.trim().toUpperCase();
 
-    if (!trimmedName || !trimmedEmail || !trimmedPass) {
-      setErrorMsg('Please fill in all registration fields.');
+    if (!trimmedName || !trimmedEmail || !trimmedPass || !trimmedCompanyUid) {
+      setErrorMsg('Please fill in all registration fields including your Company User ID.');
+      return;
+    }
+
+    const targetCompany = companies.find(
+      (c) => c.companyUserId.toUpperCase() === trimmedCompanyUid
+    );
+    if (!targetCompany) {
+      setErrorMsg(`No company found with User ID "${trimmedCompanyUid}". Please ask your company manager for the exact Company User ID.`);
+      return;
+    }
+    if (targetCompany.status === 'pending') {
+      setErrorMsg(`"${targetCompany.name}" is still pending approval from the Platform Admin. Please try again after approval.`);
+      return;
+    }
+    if (targetCompany.status === 'suspended') {
+      setErrorMsg(`"${targetCompany.name}" is currently suspended. Registration is disabled.`);
       return;
     }
 
@@ -327,8 +502,15 @@ export default function LoginView({
         trimmedName
       );
 
-      // 2. Register employee in application state & database
-      onRegister(trimmedName, trimmedEmail, trimmedPass, 'part-time');
+      // 2. Register employee scoped strictly to targetCompany
+      onRegister(
+        trimmedName,
+        trimmedEmail,
+        trimmedPass,
+        'part-time',
+        targetCompany.id,
+        targetCompany.companyUserId
+      );
 
       setIsSubmitting(false);
 
@@ -342,8 +524,8 @@ export default function LoginView({
       setVerificationFeedback({
         type: 'success',
         msg: emailSent
-          ? `Verification email sent to ${trimmedEmail}! Please check your inbox and click the verification link.`
-          : `Account created for ${trimmedEmail}! Please check your inbox to verify your email.`,
+          ? `Verification email sent to ${trimmedEmail}! Approval request submitted to ${targetCompany.name}.`
+          : `Account created for ${trimmedEmail}! Approval request submitted to ${targetCompany.name}.`,
       });
       setResendCooldown(30);
     } catch (firebaseErr: any) {
@@ -382,60 +564,95 @@ export default function LoginView({
       const displayName = user.displayName || 'Google User';
       const isVerified = user.emailVerified;
 
-      const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === userEmail);
-      if (userEmail === DEFAULT_EXECUTIVE_ACCOUNT.email.toLowerCase() || matchedBoss) {
+      // 0. Check Platform Admins (proyocollection@gmail.com + email-added delegated admins)
+      const matchedPlatformAdmin = platformAdmins.find(
+        (a) => a.email.toLowerCase().trim() === userEmail
+      );
+      if (userEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase() || matchedPlatformAdmin) {
         onLogin({
           id: user.uid,
-          name: displayName || matchedBoss?.name || DEFAULT_EXECUTIVE_ACCOUNT.name,
+          name: displayName || matchedPlatformAdmin?.name || 'Platform Administrator',
           email: userEmail,
-          role: 'boss',
+          role: 'platform_admin',
           emailVerified: isVerified,
         });
         setIsGoogleSigningIn(false);
         return;
       }
 
-      // Check if user is assigned as Operations Manager
+      // 1. Check Company Owner / Boss
+      const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === userEmail);
+      if (matchedBoss) {
+        const check = checkCompanyAllowed(matchedBoss.companyId);
+        if (!check.allowed) {
+          setErrorMsg(check.message || 'Company access unavailable.');
+          setIsGoogleSigningIn(false);
+          return;
+        }
+        onLogin({
+          id: user.uid,
+          name: displayName || matchedBoss.name || 'Company Owner',
+          email: userEmail,
+          role: 'boss',
+          companyId: matchedBoss.companyId,
+          companyUserId: matchedBoss.companyUserId || check.company?.companyUserId,
+          emailVerified: isVerified,
+        });
+        setIsGoogleSigningIn(false);
+        return;
+      }
+
+      // 2. Check Operations Manager
       const matchedManager = managers.find(
         (m) => m.email.toLowerCase().trim() === userEmail
       );
       if (matchedManager) {
+        const check = checkCompanyAllowed(matchedManager.companyId);
+        if (!check.allowed) {
+          setErrorMsg(check.message || 'Company access unavailable.');
+          setIsGoogleSigningIn(false);
+          return;
+        }
         onLogin({
           id: user.uid,
           name: displayName || matchedManager.name || 'Operations Manager',
           email: userEmail,
           role: 'manager',
+          companyId: matchedManager.companyId,
+          companyUserId: matchedManager.companyUserId || check.company?.companyUserId,
           emailVerified: isVerified,
         });
         setIsGoogleSigningIn(false);
         return;
       }
 
+      // 3. Check Employee
       const matchedEmployee = employees.find((emp) => emp.email?.toLowerCase().trim() === userEmail);
       if (matchedEmployee) {
+        const check = checkCompanyAllowed(matchedEmployee.companyId);
+        if (!check.allowed) {
+          setErrorMsg(check.message || 'Company access unavailable.');
+          setIsGoogleSigningIn(false);
+          return;
+        }
         onLogin({
           id: user.uid,
           name: matchedEmployee.name,
           email: matchedEmployee.email,
           role: 'employee',
           employeeId: matchedEmployee.id,
+          companyId: matchedEmployee.companyId,
+          companyUserId: matchedEmployee.companyUserId || check.company?.companyUserId,
           emailVerified: isVerified,
         });
         setIsGoogleSigningIn(false);
         return;
       }
 
-      // Automatically register new employee with Google profile
-      const newEmpId = `emp-${Date.now()}`;
-      onRegister(displayName, userEmail, 'google-authenticated', 'part-time');
-      onLogin({
-        id: user.uid,
-        name: displayName,
-        email: userEmail,
-        role: 'employee',
-        employeeId: newEmpId,
-        emailVerified: isVerified,
-      });
+      // 4. Unregistered email -> guide user to Employee Register with Company User ID
+      setErrorMsg(
+        'No account found for this Google email. Please register under your company using the "Employee Register" tab and your Company User ID, or create a new company below.'
+      );
       setIsGoogleSigningIn(false);
     } catch {
       setErrorMsg('Google Sign-In was cancelled or interrupted. You can also sign in with email and password.');
@@ -542,8 +759,79 @@ export default function LoginView({
 
       {/* Main Card */}
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" id="login-card">
-        {/* VIEW 1: UNVERIFIED EMAIL BARRIER */}
-        {unverifiedAccount ? (
+        {/* VIEW 0: FIRST-TIME PASSWORD SETUP FOR EMAIL-ADDED PLATFORM ADMIN */}
+        {pendingAdminSetup ? (
+          <div className="p-6 sm:p-8" id="platform-admin-setup-screen">
+            <div className="text-center mb-6">
+              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 shadow-xs mb-3">
+                <KeyRound className="w-7 h-7" />
+              </div>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                Set Your Admin Password
+              </h2>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                Your email has been authorized as a Platform Admin. Choose a password to complete setup and sign in.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-5 text-center">
+              <span className="text-[11px] font-bold text-slate-500 block">Authorized Email</span>
+              <span className="text-xs font-mono font-bold text-slate-900 break-all">{pendingAdminSetup.email}</span>
+            </div>
+
+            {adminSetupError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{adminSetupError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handlePlatformAdminPasswordSetup} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  New Password <span className="text-slate-400 font-normal">(Min 6 chars)</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newAdminPass}
+                  onChange={(e) => setNewAdminPass(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium focus:bg-white focus:ring-2 focus:ring-slate-900 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Confirm Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmAdminPass}
+                  onChange={(e) => setConfirmAdminPass(e.target.value)}
+                  placeholder="Re-enter your password"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium focus:bg-white focus:ring-2 focus:ring-slate-900 outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-3 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                {isSubmitting ? 'Saving Password...' : 'Save Password & Enter Admin Portal'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingAdminSetup(null)}
+                className="w-full py-2 text-slate-500 hover:text-slate-800 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+              </button>
+            </form>
+          </div>
+        ) : unverifiedAccount ? (
           <div className="p-6 sm:p-8" id="unverified-email-screen">
             <div className="text-center mb-6">
               <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 shadow-xs mb-3">
@@ -917,8 +1205,52 @@ export default function LoginView({
                   </button>
                 </form>
               ) : (
-                /* EMPLOYEE REGISTRATION FORM WITH EMAIL VERIFICATION */
+                /* EMPLOYEE REGISTRATION FORM WITH COMPANY USER ID & EMAIL VERIFICATION */
                 <form onSubmit={handleRegisterSubmit} className="space-y-4" id="form-register">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Company User ID
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Building2 className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        id="reg-company-id-input"
+                        required
+                        placeholder="e.g. AC678-HQ"
+                        value={regCompanyUserId}
+                        onChange={(e) => setRegCompanyUserId(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-mono font-bold tracking-wider placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition"
+                      />
+                    </div>
+                    {regCompanyUserId.trim().length > 0 && (
+                      <div className="mt-1.5">
+                        {matchedRegCompany ? (
+                          <div
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border flex items-center justify-between gap-2 ${
+                              matchedRegCompany.status === 'approved'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            <span className="truncate">{matchedRegCompany.name}</span>
+                            <span className="inline-flex items-center gap-1 shrink-0">
+                              <Coins className="w-3 h-3" />
+                              {matchedRegCompany.currencyCode}
+                              {matchedRegCompany.status !== 'approved' ? ` • ${matchedRegCompany.status}` : ''}
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] font-semibold text-rose-600">
+                            Company not found. Verify the ID with your manager.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       Full Name
@@ -1011,6 +1343,21 @@ export default function LoginView({
           </>
         )}
       </div>
+
+      {/* Create / Register Company Action */}
+      {onOpenCompanyRegister && (
+        <div className="w-full max-w-md mt-4 text-center">
+          <button
+            type="button"
+            id="btn-open-company-register"
+            onClick={onOpenCompanyRegister}
+            className="w-full py-3 bg-white hover:bg-indigo-50 text-slate-800 hover:text-indigo-700 border border-slate-200 hover:border-indigo-300 rounded-2xl text-xs font-extrabold transition shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Building2 className="w-4 h-4 text-indigo-600" />
+            <span>Create / Register a New Company</span>
+          </button>
+        </div>
+      )}
 
       {/* Footer Info */}
     

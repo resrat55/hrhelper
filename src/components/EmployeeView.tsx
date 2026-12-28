@@ -41,7 +41,7 @@ import {
   calculateShiftBreakAndPaidHours,
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
-  formatCurrency,
+  formatCurrency as baseFormatCurrency,
   playNotificationChime,
   ensureEmployeeNotifications,
   getAdvanceTimestamp,
@@ -66,6 +66,9 @@ interface EmployeeViewProps {
   selectedEmployeeId: string;
   currentUser?: AuthUser;
   messages?: DirectMessage[];
+  company?: import('../types').Company;
+  currencySymbol?: string;
+  currencyCode?: string;
   onSendMessage?: (msg: {
     senderId: string;
     senderName: string;
@@ -99,6 +102,9 @@ export default function EmployeeView({
   selectedEmployeeId,
   currentUser,
   messages = [],
+  company,
+  currencySymbol,
+  currencyCode,
   onSendMessage,
   onMarkMessagesRead,
   onSelectEmployee,
@@ -114,6 +120,9 @@ export default function EmployeeView({
   onDismissNotification,
   onOpenProfile,
 }: EmployeeViewProps) {
+  const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
+  const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
+  const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
   const employee = employees.find((e) => e.id === selectedEmployeeId) || employees[0];
   const [employeeTab, setEmployeeTab] = useState<'shifts' | 'advances' | 'inbox' | 'messages'>('shifts');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -561,7 +570,7 @@ export default function EmployeeView({
       onAddAdvanceRequest(employee.id, amount, advanceReason);
       setAdvanceAmount('');
       setAdvanceReason('');
-      setAdvanceSuccessMsg(`Request for $${amount} submitted successfully!`);
+      setAdvanceSuccessMsg(`Request for ${activeCurrencySymbol}${amount} submitted successfully!`);
       setTimeout(() => setAdvanceSuccessMsg(''), 4000);
     }
   };
@@ -963,17 +972,17 @@ export default function EmployeeView({
                   <div className="flex justify-between items-center text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
                     <span>OT & Night Additions</span>
                     <span className="text-xs font-extrabold text-emerald-800">
-                      +${(stats.overtimePay || 0) + (stats.nightBonusTotal || 0)}
+                      +{activeCurrencySymbol}{(stats.overtimePay || 0) + (stats.nightBonusTotal || 0)}
                     </span>
                   </div>
                   <div className="text-sm font-extrabold text-emerald-950">
-                    +${stats.overtimePay} OT <span className="text-xs font-semibold text-emerald-600">({stats.overtimeHours}h @ ${employee.hourlyRate}/hr)</span>
+                    +{activeCurrencySymbol}{stats.overtimePay} OT <span className="text-xs font-semibold text-emerald-600">({stats.overtimeHours}h @ {activeCurrencySymbol}{employee.hourlyRate}/hr)</span>
                   </div>
                   <p className="text-[10px] text-emerald-800 font-medium">
                     {stats.nightShiftsCount > 0 ? (
-                      <span>+${stats.nightBonusTotal} Night Bonus ({stats.nightShiftsCount} shifts) added to OT</span>
+                      <span>+{activeCurrencySymbol}{stats.nightBonusTotal} Night Bonus ({stats.nightShiftsCount} shifts) added to OT</span>
                     ) : (
-                      <span>Night bonus ($40/shift) automatically adds with overtime.</span>
+                      <span>Night bonus ({activeCurrencySymbol}{employee.nightBonus}/shift) automatically adds with overtime.</span>
                     )}
                   </p>
                 </div>

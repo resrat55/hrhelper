@@ -16,42 +16,82 @@ service cloud.firestore {
       return request.resource.data;
     }
 
-    function existing() {
-      return resource.data;
+    function isPrimaryPlatformAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'proyocollection@gmail.com';
     }
 
-    function isBootstrappedAdmin() {
-      return request.auth != null && (
-        request.auth.token.email == 'proyocollection@gmail.com' ||
-        request.auth.token.email == 'manager@chronospay.com' ||
-        request.auth.token.email == 'boss@chronospay.com'
-      );
-    }
-
-    // Test connection document for connectivity check
+    // Connectivity test ping document
     match /test/{testId} {
       allow read, write: if isValidId(testId);
     }
 
-    // Bosses collection (Executive directors with supreme leadership authority)
+    // Multi-tenant Companies collection (metadata only)
+    match /companies/{companyId} {
+      allow read: if true;
+      allow create: if isValidId(companyId)
+        && incoming().id == companyId
+        && incoming().companyUserId is string
+        && incoming().companyUserId.size() > 0
+        && incoming().companyUserId.size() <= 40
+        && incoming().companyIdPrefix is string
+        && incoming().companyIdPrefix.size() > 0
+        && incoming().companyIdPrefix.size() <= 20
+        && incoming().name is string
+        && incoming().name.size() > 0
+        && incoming().name.size() <= 120
+        && incoming().officialNumber is string
+        && incoming().officialNumber.size() <= 40
+        && incoming().email is string
+        && incoming().email.size() <= 120
+        && incoming().currencyCode is string
+        && incoming().currencyCode.size() <= 10
+        && incoming().currencySymbol is string
+        && incoming().currencySymbol.size() <= 10
+        && incoming().status in ['pending', 'approved', 'suspended'];
+      allow update: if isValidId(companyId)
+        && incoming().id == companyId
+        && incoming().companyIdPrefix == resource.data.companyIdPrefix
+        && incoming().status in ['pending', 'approved', 'suspended']
+        && incoming().name is string
+        && incoming().name.size() <= 120;
+      allow delete: if isValidId(companyId);
+    }
+
+    // Platform Admins collection (managed by proyocollection@gmail.com & delegated admins)
+    match /platform_admins/{adminId} {
+      allow read: if true;
+      allow create, update: if isValidId(adminId)
+        && incoming().id == adminId
+        && incoming().email is string
+        && incoming().email.size() > 0
+        && incoming().email.size() <= 120;
+      allow delete: if isValidId(adminId)
+        && resource.data.email != 'proyocollection@gmail.com'
+        && (!('isPrimary' in resource.data) || resource.data.isPrimary != true);
+    }
+
+    // Company Bosses / Owners collection
     match /bosses/{bossId} {
       allow read: if true;
       allow create, update: if isValidId(bossId)
         && incoming().id == bossId
-        && incoming().email is string;
+        && incoming().email is string
+        && incoming().email.size() <= 120;
       allow delete: if isValidId(bossId);
     }
 
-    // Managers collection (assigned by executive boss)
+    // Company Managers collection
     match /managers/{managerId} {
       allow read: if true;
       allow create, update: if isValidId(managerId)
         && incoming().id == managerId
-        && incoming().email is string;
+        && incoming().email is string
+        && incoming().email.size() <= 120;
       allow delete: if isValidId(managerId);
     }
 
-    // Employees collection
+    // Company Employees collection (scoped by companyId)
     match /employees/{employeeId} {
       allow read: if true;
       allow create: if isValidId(employeeId)
@@ -69,7 +109,7 @@ service cloud.firestore {
       allow delete: if isValidId(employeeId);
     }
 
-    // Attendance records
+    // Attendance records (scoped by companyId)
     match /attendance/{attendanceId} {
       allow read: if true;
       allow create: if isValidId(attendanceId)
@@ -89,7 +129,7 @@ service cloud.firestore {
       allow delete: if isValidId(attendanceId);
     }
 
-    // Advance requests
+    // Advance requests (scoped by companyId)
     match /advances/{advanceId} {
       allow read: if true;
       allow create: if isValidId(advanceId)
@@ -106,7 +146,7 @@ service cloud.firestore {
       allow delete: if isValidId(advanceId);
     }
 
-    // Direct Messages
+    // Direct Messages (scoped by companyId)
     match /messages/{messageId} {
       allow read: if true;
       allow create: if isValidId(messageId)

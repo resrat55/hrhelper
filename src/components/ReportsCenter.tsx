@@ -29,7 +29,7 @@ import {
   calculateFullTimeShiftMetrics,
   calculateShiftBreakAndPaidHours,
   detectAutoAbsences,
-  formatCurrency,
+  formatCurrency as baseFormatCurrency,
   formatAdvanceDateTime,
 } from '../utils';
 
@@ -39,6 +39,9 @@ interface ReportsCenterProps {
   advances: AdvanceRequest[];
   managers?: AssignedManager[];
   bosses?: AssignedBoss[];
+  company?: import('../types').Company;
+  currencySymbol?: string;
+  currencyCode?: string;
   selectedMonth: string;
   availableMonths: string[];
   onSelectMonth: (month: string) => void;
@@ -53,6 +56,9 @@ export default function ReportsCenter({
   advances,
   managers = [],
   bosses = [],
+  company,
+  currencySymbol,
+  currencyCode,
   selectedMonth,
   availableMonths,
   onSelectMonth,
@@ -60,6 +66,9 @@ export default function ReportsCenter({
   initialEmployeeId,
   formatMonthDisplay,
 }: ReportsCenterProps) {
+  const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
+  const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
+  const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.isApproved !== false),
     [employees]
@@ -709,7 +718,7 @@ export default function ReportsCenter({
         {
           label: 'NET RUNNING SALARY',
           val: formatCurrency(sum.netSalary),
-          sub: `Gross: $${sum.grossSalary} | Adv: -$${sum.approvedAdvances}`,
+          sub: `Gross: ${activeCurrencySymbol}${sum.grossSalary} | Adv: -${activeCurrencySymbol}${sum.approvedAdvances}`,
           color: '#4f46e5',
         },
         {
@@ -720,7 +729,7 @@ export default function ReportsCenter({
         },
         {
           label: 'OVERTIME EARNED',
-          val: `+$${sum.overtimePay}`,
+          val: `+${activeCurrencySymbol}${sum.overtimePay}`,
           sub: `Window: ${emp.dutyStartTime || '09:00'}-${emp.dutyEndTime || '18:00'}`,
           color: '#d97706',
         },
@@ -871,7 +880,7 @@ export default function ReportsCenter({
         ctx.fillText(cb.label, 792, y);
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 12px monospace';
-        ctx.fillText(`$${cb.amount.toFixed(2)}`, 1090, y);
+        ctx.fillText(`${activeCurrencySymbol}${cb.amount.toFixed(2)}`, 1090, y);
 
         ctx.fillStyle = '#f1f5f9';
         ctx.fillRect(792, y + 10, 356, 16);
@@ -897,12 +906,12 @@ export default function ReportsCenter({
         684
       );
       ctx.fillText(
-        `Fixed Attendance / OT Window: ${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}   |   Rate: $${emp.hourlyRate}/hr   |   Night Bonus: $${emp.nightBonus}/shift   |   Days Off: ${(emp.daysOff || []).join(', ')}`,
+        `Fixed Attendance / OT Window: ${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}   |   Rate: ${activeCurrencySymbol}${emp.hourlyRate}/hr   |   Night Bonus: ${activeCurrencySymbol}${emp.nightBonus}/shift   |   Days Off: ${(emp.daysOff || []).join(', ')}`,
         52,
         712
       );
       ctx.fillText(
-        `Gross Salary: $${sum.grossSalary.toFixed(2)} (Paid Hours: ${sum.totalHours}h)   |   Approved Advances: -$${sum.approvedAdvances.toFixed(2)}   |   Final Net Payable: ${formatCurrency(sum.netSalary)}`,
+        `Gross Salary: ${activeCurrencySymbol}${sum.grossSalary.toFixed(2)} (Paid Hours: ${sum.totalHours}h)   |   Approved Advances: -${activeCurrencySymbol}${sum.approvedAdvances.toFixed(2)}   |   Final Net Payable: ${formatCurrency(sum.netSalary)}`,
         52,
         740
       );
@@ -912,7 +921,7 @@ export default function ReportsCenter({
         {
           label: 'TOTAL NET PAYROLL',
           val: formatCurrency(companyTotals.net),
-          sub: `Gross: $${companyTotals.gross} | Adv: -$${companyTotals.approvedAdvances}`,
+          sub: `Gross: ${activeCurrencySymbol}${companyTotals.gross} | Adv: -${activeCurrencySymbol}${companyTotals.approvedAdvances}`,
           color: '#4f46e5',
         },
         {
@@ -924,7 +933,7 @@ export default function ReportsCenter({
         {
           label: 'TOTAL HOURS & OVERTIME',
           val: `${companyTotals.totalHours} hrs`,
-          sub: `Overtime: +${companyTotals.overtimeHours}h ($${companyTotals.overtimePay})`,
+          sub: `Overtime: +${companyTotals.overtimeHours}h (${activeCurrencySymbol}${companyTotals.overtimePay})`,
           color: '#d97706',
         },
         {
@@ -999,7 +1008,7 @@ export default function ReportsCenter({
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 12px monospace';
         ctx.fillText(
-          `Gross: $${r.summary.grossSalary} | Net: ${formatCurrency(r.summary.netSalary)} (${r.summary.totalHours}h, +${r.summary.overtimeHours}h OT)`,
+          `Gross: ${activeCurrencySymbol}${r.summary.grossSalary} | Net: ${formatCurrency(r.summary.netSalary)} (${r.summary.totalHours}h, +${r.summary.overtimeHours}h OT)`,
           barStart + maxBarW + 16,
           y + 15
         );
@@ -1316,8 +1325,8 @@ export default function ReportsCenter({
             </span>
             <span className="text-[11px] text-slate-400 block font-mono tabular-nums">
               {reportMode === 'single' && targetEmployeeRow
-                ? `Gross: $${targetEmployeeRow.summary.grossSalary} · Adv: -$${targetEmployeeRow.summary.approvedAdvances}`
-                : `Gross: $${companyTotals.gross} · Adv: -$${companyTotals.approvedAdvances}`}
+                ? `Gross: ${activeCurrencySymbol}${targetEmployeeRow.summary.grossSalary} · Adv: -${activeCurrencySymbol}${targetEmployeeRow.summary.approvedAdvances}`
+                : `Gross: ${activeCurrencySymbol}${companyTotals.gross} · Adv: -${activeCurrencySymbol}${companyTotals.approvedAdvances}`}
             </span>
           </div>
         </div>
@@ -1432,7 +1441,7 @@ export default function ReportsCenter({
                     ) / 100}
                   </div>
                   <div className="text-xs text-emerald-800 mt-1 font-mono tabular-nums">
-                    OT Pay: +${targetEmployeeRow.summary.overtimePay} · Night: +$
+                    OT Pay: +{activeCurrencySymbol}{targetEmployeeRow.summary.overtimePay} · Night: +{activeCurrencySymbol}
                     {targetEmployeeRow.summary.nightBonusTotal} (
                     {targetEmployeeRow.summary.nightShiftsCount})
                   </div>
@@ -1443,10 +1452,10 @@ export default function ReportsCenter({
                     Gross vs. Advances
                   </span>
                   <div className="text-2xl font-black text-indigo-950 font-mono tabular-nums mt-1">
-                    ${targetEmployeeRow.summary.grossSalary}
+                    {activeCurrencySymbol}{targetEmployeeRow.summary.grossSalary}
                   </div>
                   <div className="text-xs text-indigo-800 mt-1 font-mono tabular-nums">
-                    Approved Advances: -${targetEmployeeRow.summary.approvedAdvances}
+                    Approved Advances: -{activeCurrencySymbol}{targetEmployeeRow.summary.approvedAdvances}
                   </div>
                 </div>
 
@@ -1816,7 +1825,7 @@ export default function ReportsCenter({
                     </h4>
                   </div>
                   <span className="text-xs font-mono font-bold text-slate-600">
-                    Final Cumulative Gross: ${targetEmployeeRow.summary.grossSalary} · Total Hours:{' '}
+                    Final Cumulative Gross: {activeCurrencySymbol}{targetEmployeeRow.summary.grossSalary} · Total Hours:{' '}
                     {targetEmployeeRow.summary.totalHours}h
                   </span>
                 </div>
@@ -1975,7 +1984,7 @@ export default function ReportsCenter({
                             )}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-emerald-700">
-                            +${metrics.overtimePay.toFixed(2)}
+                            +{activeCurrencySymbol}{metrics.overtimePay.toFixed(2)}
                           </td>
                           <td className="py-3 px-4 text-right font-sans">
                             {att.isLate ? (
@@ -2000,7 +2009,7 @@ export default function ReportsCenter({
                     Salary Advance Requests ({targetEmployeeRow.advances.length})
                   </h4>
                   <span className="text-xs font-mono font-bold text-rose-600">
-                    Approved: -${targetEmployeeRow.summary.approvedAdvances}
+                    Approved: -{activeCurrencySymbol}{targetEmployeeRow.summary.approvedAdvances}
                   </span>
                 </div>
                 {targetEmployeeRow.advances.length === 0 ? (
@@ -2118,7 +2127,7 @@ export default function ReportsCenter({
                   {formatCurrency(companyTotals.net)}
                 </div>
                 <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                  Gross: ${companyTotals.gross} · Advances: -${companyTotals.approvedAdvances}
+                  Gross: {activeCurrencySymbol}{companyTotals.gross} · Advances: -{activeCurrencySymbol}{companyTotals.approvedAdvances}
                 </div>
               </div>
 
@@ -2224,7 +2233,7 @@ export default function ReportsCenter({
                                     {sum.totalHours}h (+{sum.overtimeHours}h OT) ·{' '}
                                   </span>
                                   <span className="font-bold text-slate-900">
-                                    Gross: ${sum.grossSalary}
+                                    Gross: {activeCurrencySymbol}{sum.grossSalary}
                                   </span>
                                   <span className="text-slate-400"> / </span>
                                   <span className="font-extrabold text-indigo-700">
@@ -2383,7 +2392,7 @@ export default function ReportsCenter({
                         Total OT Pay
                       </span>
                       <span className="font-mono font-bold text-emerald-800">
-                        +${companyTotals.overtimePay}
+                        +{activeCurrencySymbol}{companyTotals.overtimePay}
                       </span>
                     </div>
                     <div className="p-2 rounded-lg bg-purple-50/70">
@@ -2391,7 +2400,7 @@ export default function ReportsCenter({
                         Night Bonuses
                       </span>
                       <span className="font-mono font-bold text-purple-800">
-                        +${companyTotals.nightBonusTotal}
+                        +{activeCurrencySymbol}{companyTotals.nightBonusTotal}
                       </span>
                     </div>
                   </div>
@@ -2469,8 +2478,8 @@ export default function ReportsCenter({
                             </td>
                             <td className="py-3 px-4 text-right text-slate-700">
                               {emp.employeeType === 'full-time'
-                                ? `$${emp.fixedSalary}/mo + $${emp.hourlyRate}/hr OT`
-                                : `$${emp.hourlyRate}/hr`}
+                                ? `${activeCurrencySymbol}${emp.fixedSalary}/mo + ${activeCurrencySymbol}${emp.hourlyRate}/hr OT`
+                                : `${activeCurrencySymbol}${emp.hourlyRate}/hr`}
                             </td>
                             <td className="py-3 px-4 text-right">
                               <span className="text-slate-800">{row.regularHours}h</span>
@@ -2579,7 +2588,7 @@ export default function ReportsCenter({
                                 </td>
                                 <td className="py-2.5 px-4 text-right font-bold text-emerald-700">
                                   {metrics && metrics.overtimeHours > 0
-                                    ? `+${metrics.overtimeHours}h ($${metrics.overtimePay})`
+                                    ? `+${metrics.overtimeHours}h (${activeCurrencySymbol}${metrics.overtimePay})`
                                     : '0h'}
                                 </td>
                                 <td className="py-2.5 px-4 text-right font-sans">

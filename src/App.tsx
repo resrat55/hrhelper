@@ -9,8 +9,12 @@ import {
   Shield,
   User,
   ShieldCheck,
+  Building2,
+  Coins,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company, PlatformAdmin } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
@@ -18,6 +22,8 @@ import {
   INITIAL_DIRECT_MESSAGES,
   DEFAULT_MANAGERS,
   INITIAL_BOSSES,
+  INITIAL_PLATFORM_ADMINS,
+  PRIMARY_PLATFORM_ADMIN_EMAIL,
   DEMO_EMPLOYEE_IDS,
   DEMO_ATTENDANCE_IDS,
   DEMO_ADVANCE_IDS,
@@ -37,10 +43,13 @@ import {
   format24hTo12h,
   parseTimeToMinutes,
   formatMinutesTo24h,
+  formatCurrency,
 } from './utils';
 import EmployeeView from './components/EmployeeView';
 import AdminView from './components/AdminView';
 import LoginView from './components/LoginView';
+import CompanyRegisterView from './components/CompanyRegisterView';
+import PlatformAdminView from './components/PlatformAdminView';
 import UserProfileModal from './components/UserProfileModal';
 import {
   subscribeToFirestore,
@@ -58,6 +67,13 @@ import {
   syncBossToDb,
   deleteBossFromDb,
   onBossesChange,
+  onCompaniesChange,
+  onPlatformAdminsChange,
+  syncCompanyToDb,
+  deleteCompanyCascadeFromDb,
+  syncPlatformAdminToDb,
+  deletePlatformAdminFromDb,
+  clearCompanyDbData,
   clearAllDbData,
   logOutFirebase,
   purgeDemoDocumentsFromDb,
@@ -115,7 +131,7 @@ export const deduplicateBosses = (list: AssignedBoss[]): AssignedBoss[] => {
   const map = new Map<string, AssignedBoss>();
   for (const b of list) {
     if (!b || !b.email) continue;
-    const key = b.email.toLowerCase().trim();
+    const key = `${b.companyId || 'default'}::${b.email.toLowerCase().trim()}`;
     const existing = map.get(key);
     if (!existing || (b.password && !existing.password) || b.isPrimary) {
       map.set(key, b);
@@ -128,11 +144,37 @@ export const deduplicateManagers = (list: AssignedManager[]): AssignedManager[] 
   const map = new Map<string, AssignedManager>();
   for (const m of list) {
     if (!m || !m.email) continue;
-    const key = m.email.toLowerCase().trim();
+    const key = `${m.companyId || 'default'}::${m.email.toLowerCase().trim()}`;
     const existing = map.get(key);
     if (!existing || (m.password && !existing.password)) {
       map.set(key, m);
     }
+  }
+  return Array.from(map.values());
+};
+
+export const deduplicatePlatformAdmins = (list: PlatformAdmin[]): PlatformAdmin[] => {
+  const map = new Map<string, PlatformAdmin>();
+  for (const a of [...INITIAL_PLATFORM_ADMINS, ...list]) {
+    if (!a || !a.email) continue;
+    const key = a.email.toLowerCase().trim();
+    const existing = map.get(key);
+    if (!existing || (a.password && !existing.password) || a.needsPasswordSetup === false) {
+      map.set(key, {
+        ...existing,
+        ...a,
+        isPrimary: key === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase() || a.isPrimary || existing?.isPrimary,
+      });
+    }
+  }
+  return Array.from(map.values());
+};
+
+export const deduplicateCompanies = (list: Company[]): Company[] => {
+  const map = new Map<string, Company>();
+  for (const c of list) {
+    if (!c || !c.id) continue;
+    map.set(c.id, c);
   }
   return Array.from(map.values());
 };
@@ -286,6 +328,34 @@ export default function App() {
     return INITIAL_BOSSES;
   });
 
+  // Auth Screen Toggle ('login' vs separate 'company_register' page)
+  const [authScreen, setAuthScreen] = useState<'login' | 'company_register'>('login');
+  const [copiedCompanyId, setCopiedCompanyId] = useState(false);
+
+  // Multi-Tenant Companies Registry (Metadata only)
+  const [companies, setCompanies] = useState<Company[]>(() => {
+    const saved = localStorage.getItem('office_companies');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return deduplicateCompanies(parsed);
+      } catch {}
+    }
+    return [];
+  });
+
+  // Main Platform Admins (proyocollection@gmail.com + delegated email-added admins)
+  const [platformAdmins, setPlatformAdmins] = useState<PlatformAdmin[]>(() => {
+    const saved = localStorage.getItem('office_platform_admins');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return deduplicatePlatformAdmins(parsed);
+      } catch {}
+    }
+    return INITIAL_PLATFORM_ADMINS;
+  });
+
   // User Profile Modal State (Access to details & password change)
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
@@ -431,6 +501,26 @@ export default function App() {
       }
     });
 
+    const unsubscribeCompanies = onCompaniesChange(
+      (firestoreCompanies) => {
+        setIsDbLive(true);
+        if (firestoreCompanies) {
+          setCompanies(deduplicateCompanies(firestoreCompanies));
+        }
+      },
+      (err) => console.warn('Companies subscription notice:', err)
+    );
+
+    const unsubscribePlatformAdmins = onPlatformAdminsChange(
+      (firestoreAdmins) => {
+        setIsDbLive(true);
+        if (firestoreAdmins) {
+          setPlatformAdmins(deduplicatePlatformAdmins(firestoreAdmins));
+        }
+      },
+      (err) => console.warn('Platform admins subscription notice:', err)
+    );
+
     // Also fetch initial bosses from backend Ktor / Express
     fetchBossesFromApi().then((apiBosses) => {
       if (apiBosses && apiBosses.length > 0) {
@@ -456,6 +546,8 @@ export default function App() {
     return () => {
       unsubscribe();
       unsubscribeBosses();
+      unsubscribeCompanies();
+      unsubscribePlatformAdmins();
       unsubAuth();
     };
   }, []);
@@ -493,6 +585,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('office_bosses', JSON.stringify(bosses));
   }, [bosses]);
+
+  useEffect(() => {
+    localStorage.setItem('office_companies', JSON.stringify(companies));
+  }, [companies]);
+
+  useEffect(() => {
+    localStorage.setItem('office_platform_admins', JSON.stringify(platformAdmins));
+  }, [platformAdmins]);
 
   useEffect(() => {
     localStorage.setItem('office_selected_emp', selectedEmployeeId);
@@ -557,6 +657,8 @@ export default function App() {
     
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
+      companyId: authUser?.companyId,
+      companyUserId: authUser?.companyUserId,
       name: safeName,
       designation: safeDesignation,
       email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
@@ -582,18 +684,29 @@ export default function App() {
     if (!selectedEmployeeId) setSelectedEmployeeId(newEmp.id);
   };
 
-  // 1b. Register Employee (Pending Request)
-  const handleRegisterEmployee = (name: string, email?: string, password?: string) => {
+  // 1b. Register Employee (Pending Request scoped to specific companyId)
+  const handleRegisterEmployee = (
+    name: string,
+    email?: string,
+    password?: string,
+    _employeeType?: 'part-time' | 'full-time',
+    companyId?: string,
+    companyUserId?: string
+  ) => {
     const safeName = name?.trim() || 'Staff Member';
+    const targetCompanyId = companyId || authUser?.companyId;
+    const targetCompanyUid = companyUserId || authUser?.companyUserId;
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
+      companyId: targetCompanyId,
+      companyUserId: targetCompanyUid,
       name: safeName,
       designation: '',
       email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
       password: password || 'password123',
       hourlyRate: 0,
       nightBonus: 0,
-      warnings: ['Your account has been registered. Please wait for the Manager to approve.'],
+      warnings: ['Your account has been registered. Please wait for your company Manager to approve.'],
       unauthorizedAbsences: [],
       createdAt: new Date().toISOString().split('T')[0],
       daysOff: ['Saturday', 'Sunday'],
@@ -778,8 +891,10 @@ export default function App() {
 
     const shiftType = detectShiftType(clockIn, clockOut);
     const hoursWorked = calculateHoursWorked(clockIn, clockOut);
+    const empRecord = employees.find((e) => e.id === employeeId);
     const newAttendance: Attendance = {
       id: `att-${Date.now()}`,
+      companyId: empRecord?.companyId || authUser?.companyId,
       employeeId,
       date,
       clockIn,
@@ -930,6 +1045,7 @@ export default function App() {
     const hoursWorked = calculateHoursWorked(clockIn, clockOutTime);
     const newAttendance: Attendance = {
       id: `att-${Date.now()}`,
+      companyId: emp.companyId || authUser?.companyId,
       employeeId,
       date: checkInDate,
       clockIn,
@@ -1060,8 +1176,10 @@ export default function App() {
   const handleAddAdvanceRequest = (employeeId: string, amount: number, reason?: string) => {
     const now = new Date();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const empRecord = employees.find((e) => e.id === employeeId);
     const newRequest: AdvanceRequest = {
       id: `adv-${Date.now()}`,
+      companyId: empRecord?.companyId || authUser?.companyId,
       employeeId,
       amount,
       status: 'pending',
@@ -1075,15 +1193,23 @@ export default function App() {
     syncAdvanceToApi(newRequest).catch(() => {});
   };
 
+  // Resolve currency helper for active company
+  const activeCompanyRecord = authUser?.companyId
+    ? companies.find((c) => c.id === authUser.companyId)
+    : undefined;
+  const activeCurrencySymbol = activeCompanyRecord?.currencySymbol || '$';
+  const activeCurrencyCode = activeCompanyRecord?.currencyCode || 'USD';
+
   // 8. Approve Salary Advance
   const handleApproveAdvance = (id: string) => {
     const adv = advances.find((a) => a.id === id);
     if (adv) {
+      const formattedAmt = formatCurrency(adv.amount, activeCurrencySymbol, activeCurrencyCode);
       const newNotif: EmployeeNotification = {
         id: `notif-adv-appr-${Date.now()}`,
         type: 'advance',
         title: 'Salary Advance Approved',
-        message: `Your advance request of $${adv.amount} has been approved by the Manager.`,
+        message: `Your advance request of ${formattedAmt} has been approved by the Manager.`,
         createdAt: new Date().toISOString(),
         read: false,
       };
@@ -1115,11 +1241,12 @@ export default function App() {
   const handleRejectAdvance = (id: string) => {
     const adv = advances.find((a) => a.id === id);
     if (adv) {
+      const formattedAmt = formatCurrency(adv.amount, activeCurrencySymbol, activeCurrencyCode);
       const newNotif: EmployeeNotification = {
         id: `notif-adv-rej-${Date.now()}`,
         type: 'advance',
         title: 'Salary Advance Declined',
-        message: `Your advance request of $${adv.amount} was reviewed and rejected by the Manager.`,
+        message: `Your advance request of ${formattedAmt} was reviewed and rejected by the Manager.`,
         createdAt: new Date().toISOString(),
         read: false,
       };
@@ -1294,6 +1421,7 @@ export default function App() {
   }) => {
     const newMsg: DirectMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      companyId: authUser?.companyId,
       ...msg,
       createdAt: new Date().toISOString(),
       read: false,
@@ -1326,22 +1454,27 @@ export default function App() {
     });
   };
 
-  // 14. Manager Assignment & Revocation: Boss ONLY
+  // 14. Manager Assignment & Revocation: Company Boss ONLY (scoped to companyId)
   const handleAssignManager = (email: string, name?: string) => {
     if (authUser?.role !== 'boss') {
-      console.warn('Unauthorized: Only the executive boss can appoint operations managers.');
+      console.warn('Unauthorized: Only the company owner/boss can appoint operations managers.');
       return;
     }
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail) return;
-    if (managers.some((m) => m.email.toLowerCase().trim() === trimmedEmail)) return;
+    const sameCompanyManagers = managers.filter((m) =>
+      authUser.companyId ? m.companyId === authUser.companyId : !m.companyId
+    );
+    if (sameCompanyManagers.some((m) => m.email.toLowerCase().trim() === trimmedEmail)) return;
 
     const newManager: AssignedManager = {
       id: `mgr-${Date.now()}`,
+      companyId: authUser.companyId,
+      companyUserId: authUser.companyUserId,
       email: trimmedEmail,
       name: name?.trim() || 'Operations Manager',
       assignedAt: new Date().toISOString(),
-      assignedBy: authUser?.email || 'Executive Director',
+      assignedBy: authUser?.email || 'Company Owner',
     };
 
     setManagers((prev) => deduplicateManagers([...prev, newManager]));
@@ -1350,40 +1483,42 @@ export default function App() {
 
   const handleRemoveManager = (managerId: string) => {
     if (authUser?.role !== 'boss') {
-      console.warn('Unauthorized: Only the executive boss can remove operations managers.');
+      console.warn('Unauthorized: Only the company owner/boss can remove operations managers.');
       return;
     }
     setManagers((prev) => prev.filter((m) => m.id !== managerId));
     deleteManagerFromDb(managerId).catch(console.error);
   };
 
-  // 14b. Boss Management: Executive Boss can add and remove bosses
+  // 14b. Boss Management: Company Boss can add and remove co-bosses within their OWN company
   const handleAddBoss = async (email: string, name?: string, password?: string) => {
     if (authUser?.role !== 'boss') {
-      throw new Error('Unauthorized: Only an Executive Boss can appoint additional bosses.');
+      throw new Error('Unauthorized: Only a Company Owner/Boss can appoint additional bosses.');
     }
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail) throw new Error('Email address is required.');
 
-    if (bosses.some((b) => b.email.toLowerCase() === trimmedEmail)) {
-      throw new Error(`An executive boss with email "${trimmedEmail}" is already registered.`);
+    const sameCompanyBosses = bosses.filter((b) =>
+      authUser.companyId ? b.companyId === authUser.companyId : !b.companyId
+    );
+    if (sameCompanyBosses.some((b) => b.email.toLowerCase() === trimmedEmail)) {
+      throw new Error(`An executive boss with email "${trimmedEmail}" is already registered in your company.`);
     }
 
     const newBoss: AssignedBoss = {
       id: `boss-${Date.now()}`,
+      companyId: authUser.companyId,
+      companyUserId: authUser.companyUserId,
       email: trimmedEmail,
       name: name?.trim() || 'Executive Boss',
       password: password?.trim() || 'password123',
       assignedAt: new Date().toISOString(),
-      assignedBy: authUser.name || authUser.email || 'Executive Director',
+      assignedBy: authUser.name || authUser.email || 'Company Owner',
       isPrimary: false,
     };
 
-    // 1. Backend API (Kotlin / Ktor / Express)
-    await createBossViaApi(newBoss);
-    // 2. Cloud Firestore Database
+    await createBossViaApi(newBoss).catch(() => {});
     await syncBossToDb(newBoss);
-    // 3. React State
     setBosses((prev) => deduplicateBosses([...prev, newBoss]));
   };
 
@@ -1394,23 +1529,164 @@ export default function App() {
     const target = bosses.find((b) => b.id === bossId);
     if (!target) return;
 
-    if (target.isPrimary || target.email.toLowerCase() === 'proyocollection@gmail.com') {
-      throw new Error('The primary founding executive cannot be removed.');
+    if (target.isPrimary) {
+      throw new Error('The primary company owner cannot be removed.');
     }
 
-    if (bosses.length <= 1) {
-      throw new Error('At least one executive boss account must remain.');
+    const sameCompanyBosses = bosses.filter((b) =>
+      authUser.companyId ? b.companyId === authUser.companyId : !b.companyId
+    );
+    if (sameCompanyBosses.length <= 1) {
+      throw new Error('At least one executive boss account must remain for this company.');
     }
 
-    // 1. Backend API (Kotlin / Ktor / Express)
-    await deleteBossViaApi(bossId);
-    // 2. Cloud Firestore Database
+    await deleteBossViaApi(bossId).catch(() => {});
     await deleteBossFromDb(bossId);
-    // 3. React State
     setBosses((prev) => prev.filter((b) => b.id !== bossId));
   };
 
-  // 14c. Password Reset Link Dispatcher for ALL USERS (Executive Boss, Manager, Staff Employee)
+  // 14c. Multi-Tenant Company Lifecycle Handlers (Owner Registration & Platform Admin Controls)
+  const handleCreateCompany = async (
+    companyData: Omit<Company, 'id' | 'createdAt' | 'status' | 'approvedAt' | 'approvedBy'>,
+    ownerPassword: string,
+    initialStatus: 'pending' | 'approved' = 'pending'
+  ): Promise<Company> => {
+    const duplicate = companies.some(
+      (c) => c.companyUserId.toUpperCase() === companyData.companyUserId.toUpperCase()
+    );
+    if (duplicate) {
+      throw new Error(`Company User ID "${companyData.companyUserId}" is already in use. Please customize the second part.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const companyId = `cmp-${Date.now()}`;
+    const newCompany: Company = {
+      ...companyData,
+      id: companyId,
+      status: initialStatus,
+      createdAt: nowIso,
+      ...(initialStatus === 'approved'
+        ? { approvedAt: nowIso, approvedBy: authUser?.email || PRIMARY_PLATFORM_ADMIN_EMAIL }
+        : {}),
+    };
+
+    const ownerBoss: AssignedBoss = {
+      id: `boss-${Date.now()}`,
+      companyId,
+      companyUserId: newCompany.companyUserId,
+      email: newCompany.ownerEmail.toLowerCase().trim(),
+      name: newCompany.ownerName,
+      password: ownerPassword,
+      assignedAt: nowIso,
+      assignedBy: initialStatus === 'approved' ? (authUser?.email || 'Platform Admin') : 'Company Registration',
+      isPrimary: true,
+    };
+
+    await syncCompanyToDb(newCompany);
+    await syncBossToDb(ownerBoss);
+
+    setCompanies((prev) => deduplicateCompanies([newCompany, ...prev]));
+    setBosses((prev) => deduplicateBosses([...prev, ownerBoss]));
+    return newCompany;
+  };
+
+  const handleApproveCompany = async (companyId: string) => {
+    if (authUser?.role !== 'platform_admin') return;
+    const target = companies.find((c) => c.id === companyId);
+    if (!target) return;
+    const updated: Company = {
+      ...target,
+      status: 'approved',
+      approvedAt: new Date().toISOString(),
+      approvedBy: authUser.email,
+    };
+    setCompanies((prev) => prev.map((c) => (c.id === companyId ? updated : c)));
+    await syncCompanyToDb(updated);
+  };
+
+  const handleSuspendCompany = async (companyId: string) => {
+    if (authUser?.role !== 'platform_admin') return;
+    const target = companies.find((c) => c.id === companyId);
+    if (!target) return;
+    const updated: Company = { ...target, status: 'suspended' };
+    setCompanies((prev) => prev.map((c) => (c.id === companyId ? updated : c)));
+    await syncCompanyToDb(updated);
+  };
+
+  const handleRemoveCompany = async (companyId: string) => {
+    if (authUser?.role !== 'platform_admin') return;
+    await deleteCompanyCascadeFromDb(companyId);
+    setCompanies((prev) => prev.filter((c) => c.id !== companyId));
+    setEmployees((prev) => prev.filter((e) => e.companyId !== companyId));
+    setAttendances((prev) => prev.filter((a) => a.companyId !== companyId));
+    setAdvances((prev) => prev.filter((a) => a.companyId !== companyId));
+    setMessages((prev) => prev.filter((m) => m.companyId !== companyId));
+    setManagers((prev) => prev.filter((m) => m.companyId !== companyId));
+    setBosses((prev) => prev.filter((b) => b.companyId !== companyId));
+  };
+
+  // 14d. Platform Admin Management (Add/Remove by email only; first-login password setup)
+  const handleAddPlatformAdmin = async (email: string, name?: string) => {
+    if (authUser?.role !== 'platform_admin') {
+      throw new Error('Unauthorized: Only a Platform Admin can add platform admins.');
+    }
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      throw new Error('A valid email address is required.');
+    }
+    if (platformAdmins.some((a) => a.email.toLowerCase() === trimmedEmail)) {
+      throw new Error(`${trimmedEmail} is already authorized as a Platform Admin.`);
+    }
+    const newAdmin: PlatformAdmin = {
+      id: `padmin-${Date.now()}`,
+      email: trimmedEmail,
+      name: name?.trim() || 'Platform Admin',
+      isPrimary: false,
+      needsPasswordSetup: true,
+      assignedAt: new Date().toISOString(),
+      assignedBy: authUser.email,
+    };
+    await syncPlatformAdminToDb(newAdmin);
+    setPlatformAdmins((prev) => deduplicatePlatformAdmins([...prev, newAdmin]));
+  };
+
+  const handleRemovePlatformAdmin = async (adminId: string) => {
+    if (authUser?.role !== 'platform_admin') return;
+    const target = platformAdmins.find((a) => a.id === adminId);
+    if (!target) return;
+    if (target.isPrimary || target.email.toLowerCase() === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase()) {
+      throw new Error('The primary platform admin cannot be removed.');
+    }
+    await deletePlatformAdminFromDb(adminId);
+    setPlatformAdmins((prev) => prev.filter((a) => a.id !== adminId));
+  };
+
+  const handleSetPlatformAdminPassword = async (
+    adminId: string,
+    email: string,
+    newPassword: string
+  ) => {
+    const trimmedEmail = email.trim().toLowerCase();
+    const existing = platformAdmins.find(
+      (a) => a.id === adminId || a.email.toLowerCase() === trimmedEmail
+    );
+    const updated: PlatformAdmin = existing
+      ? { ...existing, password: newPassword, needsPasswordSetup: false }
+      : {
+          id: adminId,
+          email: trimmedEmail,
+          name: 'Platform Admin',
+          password: newPassword,
+          isPrimary: trimmedEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase(),
+          needsPasswordSetup: false,
+          assignedAt: new Date().toISOString(),
+          assignedBy: PRIMARY_PLATFORM_ADMIN_EMAIL,
+        };
+    await syncPlatformAdminToDb(updated);
+    setPlatformAdmins((prev) => deduplicatePlatformAdmins([...prev, updated]));
+  };
+
+  // 14e. Password Reset Link Dispatcher for ALL USERS
   const handleResetPassword = async (
     email?: string
   ): Promise<{ success: boolean; message: string }> => {
@@ -1421,26 +1697,32 @@ export default function App() {
     return await requestPasswordResetLink(targetEmail, authUser?.name);
   };
 
-  // 15. Reset to Defaults (Clean Slate)
+  // 15. Reset to Defaults (Scoped STRICTLY to the active company so other companies are untouched)
   const handleResetToDefaults = () => {
-    if (confirm('Clear all attendance, advances, and employee records? Your database will be reset to a clean slate.')) {
-      setEmployees([]);
-      setAttendances([]);
-      setAdvances([]);
-      setMessages([]);
+    const label = activeCompanyRecord ? `"${activeCompanyRecord.name}"` : 'your company';
+    if (confirm(`Clear all attendance, advances, and employee records for ${label}? Other companies will not be affected.`)) {
+      const targetCompanyId = authUser?.companyId;
+      if (targetCompanyId) {
+        setEmployees((prev) => prev.filter((e) => e.companyId !== targetCompanyId));
+        setAttendances((prev) => prev.filter((a) => a.companyId !== targetCompanyId));
+        setAdvances((prev) => prev.filter((a) => a.companyId !== targetCompanyId));
+        setMessages((prev) => prev.filter((m) => m.companyId !== targetCompanyId));
+        clearCompanyDbData(targetCompanyId).catch(console.error);
+      } else {
+        setEmployees([]);
+        setAttendances([]);
+        setAdvances([]);
+        setMessages([]);
+        clearAllDbData().catch(console.error);
+      }
       setSelectedEmployeeId('');
-      localStorage.removeItem('office_employees');
-      localStorage.removeItem('office_attendance');
-      localStorage.removeItem('office_advances');
-      localStorage.removeItem('office_messages');
-      localStorage.removeItem('office_selected_emp');
-      clearAllDbData().catch(console.error);
     }
   };
 
   // Auth Handlers
   const handleLogin = (user: AuthUser) => {
     setAuthUser(user);
+    setAuthScreen('login');
     if (user.role === 'employee' && user.employeeId) {
       setSelectedEmployeeId(user.employeeId);
     }
@@ -1453,25 +1735,65 @@ export default function App() {
       // ignore
     }
     setAuthUser(null);
+    setAuthScreen('login');
   };
 
-  // 15. Unauthenticated State -> Show Login & Register Portal
+  // 15. Unauthenticated State -> Show Company Creation Page or Login/Register Portal
   if (!authUser) {
+    if (authScreen === 'company_register') {
+      return (
+        <CompanyRegisterView
+          existingCompanies={companies}
+          onCreateCompany={(data, pass) => handleCreateCompany(data, pass, 'pending')}
+          onBackToLogin={() => setAuthScreen('login')}
+        />
+      );
+    }
     return (
       <LoginView
         employees={employees}
         managers={managers}
         bosses={bosses}
+        companies={companies}
+        platformAdmins={platformAdmins}
         onLogin={handleLogin}
         onRegister={handleRegisterEmployee}
+        onOpenCompanyRegister={() => setAuthScreen('company_register')}
+        onSetPlatformAdminPassword={handleSetPlatformAdminPassword}
       />
     );
   }
 
+  // Strictly scope all tenant records to the active user's companyId (zero cross-company interference)
+  const matchesActiveCompany = (recordCompanyId?: string) => {
+    if (authUser.companyId) return recordCompanyId === authUser.companyId;
+    return !recordCompanyId;
+  };
+
+  const companyEmployees = authUser.role === 'platform_admin'
+    ? []
+    : employees.filter((e) => matchesActiveCompany(e.companyId));
+  const companyEmployeeIds = new Set(companyEmployees.map((e) => e.id));
+  const companyAttendances = authUser.role === 'platform_admin'
+    ? []
+    : attendances.filter((a) => matchesActiveCompany(a.companyId) && companyEmployeeIds.has(a.employeeId));
+  const companyAdvances = authUser.role === 'platform_admin'
+    ? []
+    : advances.filter((a) => matchesActiveCompany(a.companyId) && companyEmployeeIds.has(a.employeeId));
+  const companyMessages = authUser.role === 'platform_admin'
+    ? []
+    : messages.filter((m) => matchesActiveCompany(m.companyId));
+  const companyManagers = authUser.role === 'platform_admin'
+    ? []
+    : managers.filter((m) => matchesActiveCompany(m.companyId));
+  const companyBosses = authUser.role === 'platform_admin'
+    ? []
+    : bosses.filter((b) => matchesActiveCompany(b.companyId));
+
   // Active employee context if employee is logged in
-  const currentEmployee = employees.find(
+  const currentEmployee = companyEmployees.find(
     (e) => e.id === (authUser.employeeId || selectedEmployeeId)
-  ) || (authUser.role === 'employee' ? undefined : employees[0]);
+  ) || (authUser.role === 'employee' ? undefined : companyEmployees[0]);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900" id="app-root-layout">
@@ -1481,39 +1803,79 @@ export default function App() {
           {/* Logo & Platform Info */}
           <div className="flex items-center gap-3">
             <div className={`p-2 rounded-xl flex items-center justify-center shadow-md text-white ${
-              authUser.role === 'boss'
+              authUser.role === 'platform_admin'
+                ? 'bg-slate-900'
+                : authUser.role === 'boss'
                 ? 'bg-amber-600'
                 : authUser.role === 'manager'
                 ? 'bg-slate-900'
                 : 'bg-indigo-600'
             }`}>
-              {authUser.role === 'boss' ? (
+              {authUser.role === 'platform_admin' ? (
+                <ShieldCheck className="w-5 h-5" id="chronospay-brand-icon" />
+              ) : authUser.role === 'boss' ? (
                 <Crown className="w-5 h-5" id="chronospay-brand-icon" />
               ) : (
                 <Briefcase className="w-5 h-5" id="chronospay-brand-icon" />
               )}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="font-extrabold text-slate-900 text-base leading-tight tracking-tight">
-                  ChronosPay
+                  {authUser.role === 'platform_admin'
+                    ? 'ChronosPay'
+                    : activeCompanyRecord?.name || 'ChronosPay'}
                 </h1>
                 <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                  authUser.role === 'boss'
+                  authUser.role === 'platform_admin'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : authUser.role === 'boss'
                     ? 'bg-amber-50 text-amber-900 border-amber-300'
                     : authUser.role === 'manager'
                     ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 }`} id="user-role-header-pill">
-                  {authUser.role === 'boss'
+                  {authUser.role === 'platform_admin'
+                    ? 'Platform Admin Console'
+                    : authUser.role === 'boss'
                     ? 'Executive Boss Oversight'
                     : authUser.role === 'manager'
                     ? 'Manager Operations Panel'
                     : 'Employee Workspace'}
                 </span>
+                {activeCompanyRecord && authUser.role !== 'platform_admin' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(activeCompanyRecord.companyUserId).catch(() => {});
+                      setCopiedCompanyId(true);
+                      setTimeout(() => setCopiedCompanyId(false), 1800);
+                    }}
+                    className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer"
+                    title="Copy Company User ID for employee registration"
+                  >
+                    <Building2 className="w-3 h-3 text-slate-500" />
+                    <span>{activeCompanyRecord.companyUserId}</span>
+                    {copiedCompanyId ? (
+                      <Check className="w-3 h-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-2.5 h-2.5 text-slate-400" />
+                    )}
+                  </button>
+                )}
               </div>
-              <p className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">
-                Attendance & Salary Engine
+              <p className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase flex items-center gap-1.5">
+                <span>
+                  {authUser.role === 'platform_admin'
+                    ? 'Multi-Company Administration'
+                    : 'Attendance & Salary Engine'}
+                </span>
+                {activeCompanyRecord && authUser.role !== 'platform_admin' && (
+                  <span className="inline-flex items-center gap-0.5 text-indigo-600">
+                    <Coins className="w-2.5 h-2.5" />
+                    {activeCompanyRecord.currencyCode} ({activeCompanyRecord.currencySymbol})
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -1612,7 +1974,27 @@ export default function App() {
       {/* Main Container Stage */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8" id="app-main-content">
         <AnimatePresence mode="wait">
-          {authUser.role === 'employee' ? (
+          {authUser.role === 'platform_admin' ? (
+            <motion.div
+              key="platform-admin-view"
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              transition={{ duration: 0.18 }}
+            >
+              <PlatformAdminView
+                currentUser={authUser}
+                companies={companies}
+                platformAdmins={platformAdmins}
+                onApproveCompany={handleApproveCompany}
+                onSuspendCompany={handleSuspendCompany}
+                onRemoveCompany={handleRemoveCompany}
+                onAddCompanyDirectly={(data, pass) => handleCreateCompany(data, pass, 'approved')}
+                onAddPlatformAdmin={handleAddPlatformAdmin}
+                onRemovePlatformAdmin={handleRemovePlatformAdmin}
+              />
+            </motion.div>
+          ) : authUser.role === 'employee' ? (
             <motion.div
               key="employee-view"
               initial={{ opacity: 0, y: 15 }}
@@ -1635,12 +2017,15 @@ export default function App() {
               {/* Component Workspace */}
               {currentEmployee ? (
                 <EmployeeView
-                  employees={employees}
-                  attendances={attendances}
-                  advances={advances}
+                  employees={companyEmployees}
+                  attendances={companyAttendances}
+                  advances={companyAdvances}
                   selectedEmployeeId={currentEmployee.id}
                   currentUser={authUser}
-                  messages={messages}
+                  messages={companyMessages}
+                  company={activeCompanyRecord}
+                  currencySymbol={activeCurrencySymbol}
+                  currencyCode={activeCurrencyCode}
                   onSendMessage={handleSendMessage}
                   onMarkMessagesRead={handleMarkMessagesRead}
                   onSelectEmployee={setSelectedEmployeeId}
@@ -1663,7 +2048,7 @@ export default function App() {
                   </div>
                   <h3 className="text-base font-bold text-slate-800">Account Pending Activation</h3>
                   <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                    Your account registration is currently awaiting verification and pay rate assignment by the Operations Manager. Please check back shortly.
+                    Your account registration is currently awaiting verification and pay rate assignment by your company Manager. Please check back shortly.
                   </p>
                 </div>
               )}
@@ -1676,45 +2061,19 @@ export default function App() {
               exit={{ opacity: 0, y: -15 }}
               transition={{ duration: 0.18 }}
             >
-              {/* Manager/Boss Introduction Banner 
-              <div className="mb-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                    {authUser.role === 'boss'
-                      ? 'Executive Board Payroll & Operations Audit'
-                      : 'Manager Operations & Payroll Panel'}
-                  </h2>
-                  <p className="text-sm text-slate-500 font-medium">
-                    {authUser.role === 'boss'
-                      ? 'High-level executive oversight of company payroll liabilities, shift metrics, attendance anomalies, and direct directives to management.'
-                      : 'Day-to-day operations and payroll administration: oversee attendance, manage staff rates, approve registrations and advances, and audit monthly payroll.'}
-                  </p>
-                </div>
-                <div className="text-xs bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg border border-slate-200 font-semibold flex items-center gap-1.5">
-                  {authUser.role === 'boss' ? (
-                    <>
-                      <Crown className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Access Level: Executive Chief Executive Officer (CEO)</span>
-                    </>
-                  ) : (
-                    <>
-                      <Briefcase className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Access Level: Operations Manager</span>
-                    </>
-                  )}
-                </div>
-              </div>*/}
-
               {/* Component Workspace */}
               <AdminView
-                employees={employees}
-                attendances={attendances}
-                advances={advances}
+                employees={companyEmployees}
+                attendances={companyAttendances}
+                advances={companyAdvances}
                 isBossView={authUser.role === 'boss'}
                 currentUser={authUser}
-                messages={messages}
-                managers={managers}
-                bosses={bosses}
+                messages={companyMessages}
+                managers={companyManagers}
+                bosses={companyBosses}
+                company={activeCompanyRecord}
+                currencySymbol={activeCurrencySymbol}
+                currencyCode={activeCurrencyCode}
                 onAssignManager={handleAssignManager}
                 onRemoveManager={handleRemoveManager}
                 onAddBoss={handleAddBoss}
@@ -1746,9 +2105,12 @@ export default function App() {
         isOpen={isProfileOpen}
         onClose={() => setIsProfileOpen(false)}
         currentUser={authUser}
-        employees={employees}
-        managers={managers}
-        bosses={bosses}
+        employees={companyEmployees}
+        managers={companyManagers}
+        bosses={companyBosses}
+        company={activeCompanyRecord}
+        currencySymbol={activeCurrencySymbol}
+        currencyCode={activeCurrencyCode}
         onResetPassword={handleResetPassword}
       />
 

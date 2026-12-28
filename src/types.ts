@@ -1,11 +1,46 @@
 export type ShiftType = 'Day' | 'Night';
-export type UserRole = 'manager' | 'employee' | 'boss';
+export type UserRole = 'platform_admin' | 'manager' | 'employee' | 'boss';
+export type CompanyStatus = 'pending' | 'approved' | 'suspended';
+
+export interface Company {
+  id: string;
+  companyUserId: string; // Full locked prefix + optional custom suffix (e.g. "AC678-HQ")
+  companyIdPrefix: string; // Auto-generated non-customizable prefix
+  companyIdSuffix: string; // Owner-customized second part
+  name: string;
+  officialNumber: string;
+  email: string;
+  address: string;
+  description: string;
+  country: string;
+  currencyCode: string;
+  currencySymbol: string;
+  status: CompanyStatus;
+  ownerEmail: string;
+  ownerName: string;
+  createdAt: string;
+  approvedAt?: string;
+  approvedBy?: string;
+}
+
+export interface PlatformAdmin {
+  id: string;
+  email: string;
+  name?: string;
+  password?: string; // Set by the admin themselves on first login
+  isPrimary?: boolean; // proyocollection@gmail.com
+  needsPasswordSetup?: boolean; // True when added by email only
+  assignedAt: string;
+  assignedBy: string;
+}
 
 export interface AssignedManager {
   id: string;
   email: string;
   name?: string;
   password?: string;
+  companyId?: string;
+  companyUserId?: string;
   assignedAt: string;
   assignedBy: string;
 }
@@ -15,6 +50,8 @@ export interface AssignedBoss {
   email: string;
   name?: string;
   password?: string;
+  companyId?: string;
+  companyUserId?: string;
   assignedAt: string;
   assignedBy: string;
   isPrimary?: boolean;
@@ -26,6 +63,8 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   employeeId?: string;
+  companyId?: string;
+  companyUserId?: string;
   emailVerified?: boolean;
 }
 
@@ -33,6 +72,7 @@ export type MessageCategory = 'directive' | 'inquiry' | 'payroll' | 'urgent' | '
 
 export interface DirectMessage {
   id: string;
+  companyId?: string;
   senderId: string;
   senderName: string;
   senderRole: 'boss' | 'manager' | 'employee';
@@ -57,6 +97,8 @@ export interface EmployeeNotification {
 
 export interface Employee {
   id: string;
+  companyId?: string;
+  companyUserId?: string;
   name: string;
   designation?: string; // Designation set by Manager
   email: string;
@@ -89,6 +131,7 @@ export interface Employee {
 
 export interface Attendance {
   id: string;
+  companyId?: string;
   employeeId: string;
   date: string; // "YYYY-MM-DD"
   clockIn: string; // "HH:MM" (24-hour format)
@@ -100,6 +143,7 @@ export interface Attendance {
 
 export interface AdvanceRequest {
   id: string;
+  companyId?: string;
   employeeId: string;
   amount: number;
   status: 'pending' | 'approved' | 'rejected';

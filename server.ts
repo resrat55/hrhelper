@@ -68,17 +68,7 @@ const employees: EmployeeStore[] = [];
 const attendances: AttendanceStore[] = [];
 const advances: AdvanceStore[] = [];
 const managers: ManagerStore[] = [];
-const bosses: BossStore[] = [
-  {
-    id: 'exec-primary',
-    email: 'proyocollection@gmail.com',
-    name: 'Executive Director',
-    password: 'password123',
-    assignedAt: '2026-07-01T00:00:00Z',
-    assignedBy: 'System Bootstrap',
-    isPrimary: true,
-  },
-];
+const bosses: BossStore[] = [];
 
 // ===================== HELPER FUNCTIONS =====================
 function parseTimeToDecimal(timeStr: string): number {
@@ -690,8 +680,8 @@ app.delete('/api/bosses/:id', (req, res) => {
   if (!target) {
     return res.status(404).json({ error: 'Boss not found' });
   }
-  if (target.isPrimary || target.email.toLowerCase() === 'proyocollection@gmail.com') {
-    return res.status(403).json({ error: 'Cannot remove the primary Executive Director' });
+  if (target.isPrimary) {
+    return res.status(403).json({ error: 'Cannot remove the primary company owner' });
   }
   const idx = bosses.findIndex((b) => b.id === req.params.id);
   if (idx !== -1) {

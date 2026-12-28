@@ -1,27 +1,33 @@
-import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager, AssignedBoss } from './types';
+import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager, AssignedBoss, PlatformAdmin } from './types';
 
-// Official Executive Primary Configuration (No Demo Accounts)
-export const DEFAULT_EXECUTIVE_ACCOUNT = {
-  id: 'exec-primary',
-  name: 'Executive Director',
-  email: 'proyocollection@gmail.com',
-  role: 'boss' as const,
-  isPrimary: true,
-};
+// Primary Platform Admin (Controls companies: approve, add, remove & delegated platform admins)
+export const PRIMARY_PLATFORM_ADMIN_EMAIL = 'proyocollection@gmail.com';
 
-// Initial Boss accounts (Executive Director is immutable primary)
-export const INITIAL_BOSSES: AssignedBoss[] = [
+export const INITIAL_PLATFORM_ADMINS: PlatformAdmin[] = [
   {
-    id: 'exec-primary',
+    id: 'platform-admin-primary',
     email: 'proyocollection@gmail.com',
-    name: 'Executive Director',
+    name: 'Platform Administrator',
+    isPrimary: true,
+    needsPasswordSetup: false,
     assignedAt: '2026-07-01T00:00:00.000Z',
     assignedBy: 'System Bootstrap',
-    isPrimary: true,
   },
 ];
 
-// No default demo managers - live launch requires executive delegation
+// Official Executive Primary Configuration (No Demo Accounts - now defaults to Platform Admin for proyocollection@gmail.com)
+export const DEFAULT_EXECUTIVE_ACCOUNT = {
+  id: 'platform-admin-primary',
+  name: 'Platform Administrator',
+  email: 'proyocollection@gmail.com',
+  role: 'platform_admin' as const,
+  isPrimary: true,
+};
+
+// Initial Boss accounts (Companies now have their own owners/bosses)
+export const INITIAL_BOSSES: AssignedBoss[] = [];
+
+// No default demo managers - live launch requires company owner delegation
 export const DEFAULT_MANAGERS: AssignedManager[] = [];
 
 // Known Demo IDs & Emails for automatic purging
@@ -596,13 +602,15 @@ export interface EmployeeSalarySummary {
   totalAdditionalPay: number; // Combined overtime + night bonus (e.g. $240 + $40 = $280)
 }
 
-// Helper to format currency, handling negative balances as -$X
-export function formatCurrency(amount: number): string {
-  const rounded = Math.round(amount * 100) / 100;
+// Helper to format currency, handling negative balances as -<symbol>X and custom company currencies
+export function formatCurrency(amount: number, currencySymbol: string = '$', _currencyCode?: string): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const rounded = Math.round(safeAmount * 100) / 100;
+  const sym = currencySymbol || '$';
   if (rounded < 0) {
-    return `-$${Math.abs(rounded).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `-${sym}${Math.abs(rounded).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
-  return `$${rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${sym}${rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 // Calculate comprehensive salary summary for a single employee

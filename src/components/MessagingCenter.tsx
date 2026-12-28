@@ -199,6 +199,8 @@ export default function MessagingCenter({
       }
     }
 
+    if (currentUser.role === 'platform_admin') return;
+
     onSendMessage({
       senderId: currentUser.role === 'employee' ? (currentUser.employeeId || currentUser.id) : currentUser.id,
       senderName: currentUser.name,
@@ -238,6 +240,8 @@ export default function MessagingCenter({
       recipientRole = 'manager';
       recipientId = originalMsg.senderId || 'mgr-1';
     }
+
+    if (currentUser.role === 'platform_admin') return;
 
     onSendMessage({
       senderId: currentUser.role === 'employee' ? (currentUser.employeeId || currentUser.id) : currentUser.id,

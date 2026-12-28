@@ -18,8 +18,9 @@ import {
   Coffee,
   Sun,
   Moon,
+  Building2,
 } from 'lucide-react';
-import { AuthUser, Employee, AssignedManager, AssignedBoss } from '../types';
+import { AuthUser, Employee, AssignedManager, AssignedBoss, Company } from '../types';
 import {
   sendFirebaseEmailVerification,
   reloadFirebaseUser,
@@ -33,6 +34,9 @@ interface UserProfileModalProps {
   employees: Employee[];
   managers: AssignedManager[];
   bosses: AssignedBoss[];
+  company?: Company;
+  currencySymbol?: string;
+  currencyCode?: string;
   onResetPassword?: (
     email: string
   ) => Promise<{ success: boolean; message: string }>;
@@ -49,9 +53,14 @@ export default function UserProfileModal({
   employees,
   managers,
   bosses,
+  company,
+  currencySymbol,
+  currencyCode,
   onResetPassword,
   onChangePassword,
 }: UserProfileModalProps) {
+  const sym = currencySymbol || company?.currencySymbol || '$';
+  const codeLabel = currencyCode || company?.currencyCode || 'USD';
   // Break config toggle state for part-time employees
   const [showBreakConfig, setShowBreakConfig] = useState(false);
 
@@ -89,59 +98,73 @@ export default function UserProfileModal({
     (b) => b.email.toLowerCase().trim() === trimmedEmail
   );
 
-  // Compute designation & salary rates
+  // Compute designation & salary rates using company's active currency
   let designation = 'Staff Member';
-  let department = 'Operations';
+  let department = company ? `${company.name}` : 'Operations';
   let employmentType = 'Standard Staff';
   let salaryDisplay = {
     model: 'Hourly Rate',
-    primaryRate: '$25.00 / hour',
+    primaryRate: `${sym}25.00 / hour`,
     monthlyBase: '',
     dailyRate: '',
-    overtimeRate: '$30.00 / hour',
-    nightBonus: '+$40.00 / shift',
+    overtimeRate: `${sym}30.00 / hour`,
+    nightBonus: `+${sym}40.00 / shift`,
     dutyHours: 'Flexible / As Logged',
     daysOff: 'N/A',
   };
 
-  if (currentUser.role === 'boss') {
-    designation = 'Executive Boss & Director';
-    department = 'Executive Board & Governance';
+  if (currentUser.role === 'platform_admin') {
+    designation = 'Platform Administrator';
+    department = 'Multi-Company Administration';
+    employmentType = 'Platform Control';
+    salaryDisplay = {
+      model: 'Platform Role',
+      primaryRate: 'Company Metadata Only',
+      monthlyBase: '—',
+      dailyRate: '—',
+      overtimeRate: '—',
+      nightBonus: 'No access to internal payroll',
+      dutyHours: 'Platform Management',
+      daysOff: 'N/A',
+    };
+  } else if (currentUser.role === 'boss') {
+    designation = 'Company Owner & Director';
+    department = company ? `${company.name} (${company.companyUserId})` : 'Executive Board & Governance';
     employmentType = 'Executive Leadership';
     salaryDisplay = {
-      model: 'Executive Compensation Tier',
-      primaryRate: '$6,500.00 / month Base',
-      monthlyBase: '$6,500.00',
-      dailyRate: '~$250.00 / day equivalent',
-      overtimeRate: 'Executive Allowance Included',
-      nightBonus: 'Full Audit Oversight Authority',
-      dutyHours: 'Comprehensive 24/7 Oversight',
+      model: `Company Currency: ${codeLabel} (${sym})`,
+      primaryRate: 'Executive Owner Account',
+      monthlyBase: '—',
+      dailyRate: '—',
+      overtimeRate: 'Executive Oversight',
+      nightBonus: 'Full Company Audit Authority',
+      dutyHours: 'Full Workspace Oversight',
       daysOff: 'Executive Discretion',
     };
   } else if (currentUser.role === 'manager') {
     designation = 'Operations Manager';
-    department = 'Workforce & Shift Operations';
+    department = company ? `${company.name} (${company.companyUserId})` : 'Workforce & Shift Operations';
     employmentType = 'Operations Administration';
     if (matchedEmployee && matchedEmployee.employeeType === 'full-time') {
-      const fixed = matchedEmployee.fixedSalary || 4200;
+      const fixed = matchedEmployee.fixedSalary || 0;
       salaryDisplay = {
         model: 'Full-Time Salaried Management',
-        primaryRate: `$${fixed.toLocaleString()} / month`,
-        monthlyBase: `$${fixed.toLocaleString()}`,
-        dailyRate: `~$${Math.round(fixed / 26).toLocaleString()} / day`,
-        overtimeRate: `$${matchedEmployee.hourlyRate || 35}.00 / hour`,
-        nightBonus: `+$${matchedEmployee.nightBonus || 40}.00 / shift`,
+        primaryRate: `${sym}${fixed.toLocaleString()} / month`,
+        monthlyBase: `${sym}${fixed.toLocaleString()}`,
+        dailyRate: `~${sym}${Math.round(fixed / 26).toLocaleString()} / day`,
+        overtimeRate: `${sym}${matchedEmployee.hourlyRate || 0} / hour`,
+        nightBonus: `+${sym}${matchedEmployee.nightBonus || 0} / shift`,
         dutyHours: `${matchedEmployee.dutyStartTime || '09:00'} - ${matchedEmployee.dutyEndTime || '18:00'}`,
         daysOff: matchedEmployee.daysOff?.join(', ') || 'Saturday, Sunday',
       };
     } else {
       salaryDisplay = {
-        model: 'Operations Manager Retainer',
-        primaryRate: '$4,200.00 / month Base',
-        monthlyBase: '$4,200.00',
-        dailyRate: '~$161.54 / day',
-        overtimeRate: '$35.00 / hour',
-        nightBonus: '+$40.00 / night shift',
+        model: `Operations Manager (${codeLabel})`,
+        primaryRate: matchedEmployee ? `${sym}${matchedEmployee.hourlyRate || 0} / hour` : 'Assigned by Owner',
+        monthlyBase: '—',
+        dailyRate: '—',
+        overtimeRate: matchedEmployee ? `${sym}${matchedEmployee.hourlyRate || 0} / hour` : '—',
+        nightBonus: matchedEmployee ? `+${sym}${matchedEmployee.nightBonus || 0} / shift` : '—',
         dutyHours: '09:00 - 18:00 Standard',
         daysOff: 'Saturday, Sunday',
       };
@@ -151,30 +174,30 @@ export default function UserProfileModal({
     if (matchedEmployee) {
       if (matchedEmployee.employeeType === 'full-time') {
         designation = matchedEmployee.designation?.trim() || 'Full-Time Staff Specialist';
-        department = 'Operations & Shift Delivery';
+        department = company ? `${company.name} (${company.companyUserId})` : 'Operations & Shift Delivery';
         employmentType = 'Full-Time Salaried';
-        const fixed = matchedEmployee.fixedSalary || 3500;
+        const fixed = matchedEmployee.fixedSalary || 0;
         salaryDisplay = {
           model: 'Full-Time Fixed Monthly Salary',
-          primaryRate: `$${fixed.toLocaleString()} / month`,
-          monthlyBase: `$${fixed.toLocaleString()}`,
-          dailyRate: `~$${Math.round(fixed / 26).toLocaleString()} / day`,
-          overtimeRate: `$${matchedEmployee.hourlyRate || 30}.00 / hour`,
-          nightBonus: `+$${matchedEmployee.nightBonus || 40}.00 / shift`,
+          primaryRate: `${sym}${fixed.toLocaleString()} / month`,
+          monthlyBase: `${sym}${fixed.toLocaleString()}`,
+          dailyRate: `~${sym}${Math.round(fixed / 26).toLocaleString()} / day`,
+          overtimeRate: `${sym}${matchedEmployee.hourlyRate || 0} / hour`,
+          nightBonus: `+${sym}${matchedEmployee.nightBonus || 0} / shift`,
           dutyHours: `${matchedEmployee.dutyStartTime || '09:00'} - ${matchedEmployee.dutyEndTime || '18:00'}`,
           daysOff: matchedEmployee.daysOff?.join(', ') || 'Saturday, Sunday',
         };
       } else {
         designation = matchedEmployee.designation?.trim() || 'Part-Time Office Staff';
-        department = 'Shift Operations';
+        department = company ? `${company.name} (${company.companyUserId})` : 'Shift Operations';
         employmentType = 'Part-Time Hourly';
         salaryDisplay = {
           model: 'Part-Time Hourly Rate',
-          primaryRate: `$${matchedEmployee.hourlyRate || 25}.00 / hour`,
+          primaryRate: `${sym}${matchedEmployee.hourlyRate || 0} / hour`,
           monthlyBase: 'Logged Hours Dependent',
           dailyRate: 'Per Shift Duration',
-          overtimeRate: `$${matchedEmployee.hourlyRate || 25}.00 / hour`,
-          nightBonus: `+$${matchedEmployee.nightBonus || 40}.00 / shift`,
+          overtimeRate: `${sym}${matchedEmployee.hourlyRate || 0} / hour`,
+          nightBonus: `+${sym}${matchedEmployee.nightBonus || 0} / shift`,
           dutyHours: `${matchedEmployee.dutyStartTime || '09:00'} - ${matchedEmployee.dutyEndTime || '18:00'} (For OT Only)`,
           daysOff: matchedEmployee.daysOff?.join(', ') || 'None scheduled',
         };

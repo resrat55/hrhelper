@@ -43,7 +43,7 @@ import {
   Sun,
   Moon,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType } from '../types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company } from '../types';
 import {
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
@@ -51,7 +51,7 @@ import {
   getEmployeeBreakWindow,
   detectShiftType,
   detectAutoAbsences,
-  formatCurrency,
+  formatCurrency as baseFormatCurrency,
   formatAdvanceDateTime,
   getAdvanceTimestamp,
   getLocalTodayDateStr,
@@ -143,6 +143,9 @@ interface AdminViewProps {
   onAssignManager?: (email: string, name?: string) => void;
   onRemoveManager?: (managerId: string) => void;
   bosses?: AssignedBoss[];
+  company?: Company;
+  currencySymbol?: string;
+  currencyCode?: string;
   onAddBoss?: (email: string, name?: string, password?: string) => Promise<any> | void;
   onRemoveBoss?: (bossId: string) => Promise<any> | void;
 }
@@ -156,6 +159,9 @@ export default function AdminView({
   messages = [],
   managers = [],
   bosses = [],
+  company,
+  currencySymbol,
+  currencyCode,
   onSendMessage,
   onMarkMessagesRead,
   onAddEmployee,
@@ -177,6 +183,9 @@ export default function AdminView({
   onAddBoss,
   onRemoveBoss,
 }: AdminViewProps) {
+  const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
+  const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
+  const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
   const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers' | 'bosses' | 'reports'>('employees');
   const [reportInitMode, setReportInitMode] = useState<'all' | 'single'>('all');
   const [reportInitEmployeeId, setReportInitEmployeeId] = useState<string | undefined>(undefined);
@@ -3858,9 +3867,9 @@ export default function AdminView({
         <div className="space-y-6" id="admin-communications-tab-content">
           <MessagingCenter
             currentUser={currentUser || {
-              id: isBossView ? 'exec-primary' : 'mgr-user',
-              name: isBossView ? 'Executive Director' : 'Operations Manager',
-              email: isBossView ? 'proyocollection@gmail.com' : 'manager@company.com',
+              id: isBossView ? 'boss-user' : 'mgr-user',
+              name: isBossView ? 'Company Owner' : 'Operations Manager',
+              email: isBossView ? 'owner@company.com' : 'manager@company.com',
               role: isBossView ? 'boss' : 'manager',
             }}
             messages={messages}
@@ -3881,6 +3890,9 @@ export default function AdminView({
             advances={advances}
             managers={managers}
             bosses={bosses}
+            company={company}
+            currencySymbol={activeCurrencySymbol}
+            currencyCode={activeCurrencyCode}
             selectedMonth={selectedMonth}
             availableMonths={availableMonths}
             onSelectMonth={setSelectedMonth}
@@ -3964,8 +3976,8 @@ export default function AdminView({
                   setAssignErrorMsg('Please enter a valid format for email address.');
                   return;
                 }
-                if (trimmedEmail === (currentUser?.email || 'proyocollection@gmail.com').toLowerCase()) {
-                  setAssignErrorMsg('The Executive Director is already an administrator and cannot be added as manager.');
+                if (currentUser?.email && trimmedEmail === currentUser.email.toLowerCase()) {
+                  setAssignErrorMsg('You are already the company owner/boss and cannot be added as manager.');
                   return;
                 }
                 if (managers.some((m) => m.email.toLowerCase() === trimmedEmail)) {
@@ -4323,7 +4335,7 @@ export default function AdminView({
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
                     {uniqueBosses.map((boss, idx) => {
-                      const isRootPrimary = boss.isPrimary || boss.email.toLowerCase() === 'proyocollection@gmail.com';
+                      const isRootPrimary = !!boss.isPrimary;
                       return (
                         <tr key={boss.id ? `${boss.id}-${idx}` : `boss-${boss.email}-${idx}`} className="hover:bg-slate-50/60 transition">
                           <td className="py-3.5 px-4">

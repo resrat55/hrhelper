@@ -27,7 +27,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss } from './types';
+import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss, Company, PlatformAdmin } from './types';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
@@ -132,6 +132,8 @@ testFirestoreConnection().catch((err) => console.warn('Firestore initial test pi
 
 // Collection references
 export const COLLECTIONS = {
+  COMPANIES: 'companies',
+  PLATFORM_ADMINS: 'platform_admins',
   EMPLOYEES: 'employees',
   ATTENDANCE: 'attendance',
   ADVANCES: 'advances',
@@ -139,6 +141,94 @@ export const COLLECTIONS = {
   MANAGERS: 'managers',
   BOSSES: 'bosses',
 };
+
+// Firestore CRUD Operations for Companies (Multi-tenant organizations)
+export async function syncCompanyToDb(company: Company): Promise<void> {
+  const path = `${COLLECTIONS.COMPANIES}/${company.id}`;
+  try {
+    const safeData = JSON.parse(JSON.stringify(company));
+    await setDoc(doc(db, COLLECTIONS.COMPANIES, company.id), safeData, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCompanyFromDb(companyId: string): Promise<void> {
+  const path = `${COLLECTIONS.COMPANIES}/${companyId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.COMPANIES, companyId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCompanyCascadeFromDb(companyId: string): Promise<void> {
+  try {
+    const tenantCollections = [
+      COLLECTIONS.EMPLOYEES,
+      COLLECTIONS.ATTENDANCE,
+      COLLECTIONS.ADVANCES,
+      COLLECTIONS.MESSAGES,
+      COLLECTIONS.MANAGERS,
+      COLLECTIONS.BOSSES,
+    ];
+    for (const colName of tenantCollections) {
+      const q = query(collection(db, colName), where('companyId', '==', companyId));
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+    await deleteDoc(doc(db, COLLECTIONS.COMPANIES, companyId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.COMPANIES}/${companyId}`);
+  }
+}
+
+export async function clearCompanyDbData(companyId?: string): Promise<void> {
+  try {
+    const collectionsToClear = [
+      COLLECTIONS.EMPLOYEES,
+      COLLECTIONS.ATTENDANCE,
+      COLLECTIONS.ADVANCES,
+      COLLECTIONS.MESSAGES,
+    ];
+    for (const colName of collectionsToClear) {
+      const snap = companyId
+        ? await getDocs(query(collection(db, colName), where('companyId', '==', companyId)))
+        : await getDocs(collection(db, colName));
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'batch-clear-company');
+  }
+}
+
+// Firestore CRUD Operations for Platform Admins
+export async function syncPlatformAdminToDb(admin: PlatformAdmin): Promise<void> {
+  const path = `${COLLECTIONS.PLATFORM_ADMINS}/${admin.id}`;
+  try {
+    const safeData = JSON.parse(JSON.stringify(admin));
+    await setDoc(doc(db, COLLECTIONS.PLATFORM_ADMINS, admin.id), safeData, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePlatformAdminFromDb(adminId: string): Promise<void> {
+  const path = `${COLLECTIONS.PLATFORM_ADMINS}/${adminId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.PLATFORM_ADMINS, adminId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
 
 // Firestore CRUD Operations for Executive Bosses
 export async function syncBossToDb(boss: AssignedBoss): Promise<void> {
@@ -164,7 +254,8 @@ export async function deleteBossFromDb(bossId: string): Promise<void> {
 export async function syncManagerToDb(manager: AssignedManager): Promise<void> {
   const path = `${COLLECTIONS.MANAGERS}/${manager.id}`;
   try {
-    await setDoc(doc(db, COLLECTIONS.MANAGERS, manager.id), manager, { merge: true });
+    const safeData = JSON.parse(JSON.stringify(manager));
+    await setDoc(doc(db, COLLECTIONS.MANAGERS, manager.id), safeData, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -182,9 +273,8 @@ export async function deleteManagerFromDb(managerId: string): Promise<void> {
 export async function syncEmployeeToDb(employee: Employee): Promise<void> {
   const path = `${COLLECTIONS.EMPLOYEES}/${employee.id}`;
   try {
-    // এটি অবজেক্ট থেকে যেকোনো undefined প্রপার্টি অটোমেটিকভাবে রিমুভ করে দেবে
+    // Strip undefined properties before writing to Firestore
     const safeEmployeeData = JSON.parse(JSON.stringify(employee));
-    
     await setDoc(doc(db, COLLECTIONS.EMPLOYEES, employee.id), safeEmployeeData, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -203,7 +293,8 @@ export async function deleteEmployeeFromDb(employeeId: string): Promise<void> {
 export async function syncAttendanceToDb(attendance: Attendance): Promise<void> {
   const path = `${COLLECTIONS.ATTENDANCE}/${attendance.id}`;
   try {
-    await setDoc(doc(db, COLLECTIONS.ATTENDANCE, attendance.id), attendance, { merge: true });
+    const safeData = JSON.parse(JSON.stringify(attendance));
+    await setDoc(doc(db, COLLECTIONS.ATTENDANCE, attendance.id), safeData, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -232,7 +323,8 @@ export async function deleteAttendancesByEmployeeIdFromDb(employeeId: string): P
 export async function syncAdvanceToDb(advance: AdvanceRequest): Promise<void> {
   const path = `${COLLECTIONS.ADVANCES}/${advance.id}`;
   try {
-    await setDoc(doc(db, COLLECTIONS.ADVANCES, advance.id), advance, { merge: true });
+    const safeData = JSON.parse(JSON.stringify(advance));
+    await setDoc(doc(db, COLLECTIONS.ADVANCES, advance.id), safeData, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -261,7 +353,8 @@ export async function deleteAdvancesByEmployeeIdFromDb(employeeId: string): Prom
 export async function syncMessageToDb(message: DirectMessage): Promise<void> {
   const path = `${COLLECTIONS.MESSAGES}/${message.id}`;
   try {
-    await setDoc(doc(db, COLLECTIONS.MESSAGES, message.id), message, { merge: true });
+    const safeData = JSON.parse(JSON.stringify(message));
+    await setDoc(doc(db, COLLECTIONS.MESSAGES, message.id), safeData, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -620,6 +713,46 @@ export function onBossesChange(callback: (bosses: AssignedBoss[]) => void) {
     },
     (err) => {
       handleFirestoreError(err, OperationType.GET, COLLECTIONS.BOSSES);
+    }
+  );
+}
+
+export function onCompaniesChange(
+  callback: (companies: Company[]) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.COMPANIES),
+    (snapshot) => {
+      const list: Company[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as Company);
+      });
+      callback(list);
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.COMPANIES);
+    }
+  );
+}
+
+export function onPlatformAdminsChange(
+  callback: (admins: PlatformAdmin[]) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.PLATFORM_ADMINS),
+    (snapshot) => {
+      const list: PlatformAdmin[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as PlatformAdmin);
+      });
+      callback(list);
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.PLATFORM_ADMINS);
     }
   );
 }
