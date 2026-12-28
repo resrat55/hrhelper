@@ -271,16 +271,16 @@ app.post('/api/auth/login', (req, res) => {
 
   // 1. Executive Boss Identity & Appointed Bosses
   const matchedBoss = bosses.find((b) => b.email.toLowerCase() === trimmed);
-  if (trimmed === 'proyocollection@gmail.com' || matchedBoss) {
-    const expectedPass = matchedBoss?.password || 'password123';
+  if (matchedBoss) {
+    const expectedPass = matchedBoss.password || 'password123';
     // STRICT: Only allow the exact expected password. Never allow old or default password after change!
     if (password === expectedPass) {
       return res.json({
         success: true,
         user: {
-          id: matchedBoss?.id || 'exec-primary',
-          name: matchedBoss?.name || 'Executive Director',
-          email: matchedBoss?.email || 'proyocollection@gmail.com',
+          id: matchedBoss.id,
+          name: matchedBoss.name || 'Executive Director',
+          email: matchedBoss.email,
           role: 'boss',
         },
       });
@@ -351,8 +351,8 @@ app.post('/api/auth/change-password', (req, res) => {
 
   // 1. Check Boss
   const matchedBoss = bosses.find((b) => b.email.toLowerCase() === trimmed);
-  if (trimmed === 'proyocollection@gmail.com' || matchedBoss) {
-    const activeCurrent = matchedBoss?.password || 'password123';
+  if (matchedBoss) {
+    const activeCurrent = matchedBoss.password || 'password123';
     if (oldPassword !== activeCurrent) {
       return res.status(401).json({ success: false, message: 'Incorrect old password.' });
     }

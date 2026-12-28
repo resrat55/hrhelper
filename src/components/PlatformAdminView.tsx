@@ -281,10 +281,7 @@ export default function PlatformAdminView({
       setAdminError('Please enter a valid email address.');
       return;
     }
-    if (
-      platformAdmins.some((a) => a.email.toLowerCase() === trimmedEmail) ||
-      trimmedEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase()
-    ) {
+    if (platformAdmins.some((a) => a.email.toLowerCase() === trimmedEmail)) {
       setAdminError('This email is already a Platform Admin.');
       return;
     }
@@ -690,58 +687,75 @@ export default function PlatformAdminView({
               </h3>
             </div>
             <div className="divide-y divide-slate-100">
-              {platformAdmins.map((admin) => {
-                const isRoot =
-                  admin.isPrimary ||
-                  admin.email.toLowerCase() === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase();
-                const isSelf =
-                  admin.email.toLowerCase() === currentUser.email.toLowerCase();
-                return (
-                  <div
-                    key={admin.id}
-                    className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-bold text-slate-900 truncate">
-                          {admin.email}
-                        </span>
-                        {isRoot && (
-                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                            Primary Admin
+              {platformAdmins.length === 0 ? (
+                <div className="px-6 py-10 text-center text-xs text-slate-400 font-medium">
+                  No platform admins configured yet.
+                </div>
+              ) : (
+                platformAdmins.map((admin) => {
+                  const isRoot = !!admin.isPrimary;
+                  const isSelf =
+                    admin.email.toLowerCase() === currentUser.email.toLowerCase();
+                  return (
+                    <div
+                      key={admin.id}
+                      className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900 truncate">
+                            {admin.email}
                           </span>
-                        )}
-                        {!isRoot && admin.needsPasswordSetup && !admin.password ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                            Pending Password Setup
-                          </span>
-                        ) : !isRoot ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Active
-                          </span>
-                        ) : null}
+                          {isRoot && (
+                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                              Primary Admin
+                            </span>
+                          )}
+                          {isSelf && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                              You
+                            </span>
+                          )}
+                          {admin.needsPasswordSetup && !admin.password ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              Pending Password Setup
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {admin.name || 'Platform Admin'} • Added by {admin.assignedBy}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {admin.name || 'Platform Admin'} • Added by {admin.assignedBy}
-                      </p>
-                    </div>
 
-                    {!isRoot && !isSelf && (
                       <button
                         type="button"
                         onClick={async () => {
-                          await onRemovePlatformAdmin(admin.id);
-                          showToast('success', `Removed platform admin ${admin.email}.`);
+                          const warning = isSelf
+                            ? `Remove your own Platform Admin account (${admin.email})? You will be signed out immediately.`
+                            : `Remove platform admin ${admin.email}?`;
+                          if (!window.confirm(warning)) return;
+                          try {
+                            await onRemovePlatformAdmin(admin.id);
+                            if (!isSelf) {
+                              showToast('success', `Removed platform admin ${admin.email}.`);
+                            }
+                          } catch (err: any) {
+                            showToast('error', err?.message || 'Could not remove platform admin.');
+                          }
                         }}
                         className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer w-fit"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Remove</span>
                       </button>
-                    )}
-                  </div>
-                );
-              })}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

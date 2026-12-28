@@ -171,6 +171,27 @@
         "isPrimary": { "type": "boolean" }
       },
       "required": ["id", "email", "assignedAt", "assignedBy"]
+    },
+    "CompanyExpense": {
+      "title": "CompanyExpense",
+      "description": "Company operational/other costs logged by managers or owners, scoped by companyId",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 150 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "enum": ["Food & Refreshments", "Transport", "Office Supplies", "Utilities", "Maintenance", "Other"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "paidById": { "type": "string", "maxLength": 128 },
+        "paidByName": { "type": "string", "maxLength": 120 },
+        "paidByEmail": { "type": "string", "maxLength": 120 },
+        "paidByRole": { "type": "string", "enum": ["manager", "boss"] },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "companyId", "title", "amount", "date", "category", "paidById", "paidByName", "paidByEmail", "paidByRole", "createdAt"]
     }
   },
   "firestore": {
@@ -205,6 +226,10 @@
     "/messages/{messageId}": {
       "schema": "DirectMessage",
       "description": "Internal company directives and messages scoped by companyId"
+    },
+    "/expenses/{expenseId}": {
+      "schema": "CompanyExpense",
+      "description": "Company operational expenses / other costs paid by managers or owners, scoped by companyId"
     },
     "/test/{testId}": {
       "schema": "TestConnection",

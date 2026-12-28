@@ -1,27 +1,17 @@
 import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager, AssignedBoss, PlatformAdmin } from './types';
 
-// Primary Platform Admin (Controls companies: approve, add, remove & delegated platform admins)
+// Fresh Launch: No pre-seeded platform admins (first-time setup creates the admin account)
 export const PRIMARY_PLATFORM_ADMIN_EMAIL = 'proyocollection@gmail.com';
 
-export const INITIAL_PLATFORM_ADMINS: PlatformAdmin[] = [
-  {
-    id: 'platform-admin-primary',
-    email: 'proyocollection@gmail.com',
-    name: 'Platform Administrator',
-    isPrimary: true,
-    needsPasswordSetup: false,
-    assignedAt: '2026-07-01T00:00:00.000Z',
-    assignedBy: 'System Bootstrap',
-  },
-];
+export const INITIAL_PLATFORM_ADMINS: PlatformAdmin[] = [];
 
-// Official Executive Primary Configuration (No Demo Accounts - now defaults to Platform Admin for proyocollection@gmail.com)
+// Fresh Launch: No hardcoded executive or demo accounts
 export const DEFAULT_EXECUTIVE_ACCOUNT = {
-  id: 'platform-admin-primary',
+  id: '',
   name: 'Platform Administrator',
-  email: 'proyocollection@gmail.com',
+  email: '',
   role: 'platform_admin' as const,
-  isPrimary: true,
+  isPrimary: false,
 };
 
 // Initial Boss accounts (Companies now have their own owners/bosses)

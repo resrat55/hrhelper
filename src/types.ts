@@ -153,6 +153,30 @@ export interface AdvanceRequest {
   reason?: string; // reason or description for the advance request
 }
 
+export type ExpenseCategory =
+  | 'Food & Refreshments'
+  | 'Transport'
+  | 'Office Supplies'
+  | 'Utilities'
+  | 'Maintenance'
+  | 'Other';
+
+export interface CompanyExpense {
+  id: string;
+  companyId: string;
+  title: string; // e.g. "Morning Breakfast"
+  amount: number; // e.g. 50
+  date: string; // "YYYY-MM-DD"
+  category: ExpenseCategory;
+  notes?: string;
+  paidById: string;
+  paidByName: string;
+  paidByEmail: string;
+  paidByRole: 'manager' | 'boss';
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface BackendEmployeeSalarySummary {
   employeeId: string;
   employeeName: string;

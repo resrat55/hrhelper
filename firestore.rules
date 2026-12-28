@@ -16,11 +16,6 @@ service cloud.firestore {
       return request.resource.data;
     }
 
-    function isPrimaryPlatformAdmin() {
-      return request.auth != null
-        && request.auth.token.email == 'proyocollection@gmail.com';
-    }
-
     // Connectivity test ping document
     match /test/{testId} {
       allow read, write: if isValidId(testId);
@@ -58,7 +53,7 @@ service cloud.firestore {
       allow delete: if isValidId(companyId);
     }
 
-    // Platform Admins collection (managed by proyocollection@gmail.com & delegated admins)
+    // Platform Admins collection (any admin, including primary, can be removed)
     match /platform_admins/{adminId} {
       allow read: if true;
       allow create, update: if isValidId(adminId)
@@ -66,9 +61,7 @@ service cloud.firestore {
         && incoming().email is string
         && incoming().email.size() > 0
         && incoming().email.size() <= 120;
-      allow delete: if isValidId(adminId)
-        && resource.data.email != 'proyocollection@gmail.com'
-        && (!('isPrimary' in resource.data) || resource.data.isPrimary != true);
+      allow delete: if isValidId(adminId);
     }
 
     // Company Bosses / Owners collection
@@ -160,6 +153,43 @@ service cloud.firestore {
       allow update: if isValidId(messageId)
         && incoming().id == messageId;
       allow delete: if isValidId(messageId);
+    }
+
+    // Company Expenses / Other Costs (scoped by companyId)
+    match /expenses/{expenseId} {
+      allow read: if true;
+      allow create: if isValidId(expenseId)
+        && incoming().id == expenseId
+        && incoming().companyId is string
+        && incoming().companyId.size() > 0
+        && incoming().companyId.size() <= 128
+        && incoming().title is string
+        && incoming().title.size() > 0
+        && incoming().title.size() <= 150
+        && incoming().amount is number
+        && incoming().amount >= 0
+        && incoming().date is string
+        && incoming().date.size() <= 20
+        && incoming().category in ['Food & Refreshments', 'Transport', 'Office Supplies', 'Utilities', 'Maintenance', 'Other']
+        && incoming().paidById is string
+        && incoming().paidById.size() <= 128
+        && incoming().paidByName is string
+        && incoming().paidByName.size() <= 120
+        && incoming().paidByEmail is string
+        && incoming().paidByEmail.size() <= 120
+        && incoming().paidByRole in ['manager', 'boss']
+        && incoming().createdAt is string
+        && incoming().createdAt.size() <= 50;
+      allow update: if isValidId(expenseId)
+        && incoming().id == expenseId
+        && incoming().companyId == resource.data.companyId
+        && incoming().title is string
+        && incoming().title.size() > 0
+        && incoming().title.size() <= 150
+        && incoming().amount is number
+        && incoming().amount >= 0
+        && incoming().category in ['Food & Refreshments', 'Transport', 'Office Supplies', 'Utilities', 'Maintenance', 'Other'];
+      allow delete: if isValidId(expenseId);
     }
   }
 }

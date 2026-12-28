@@ -1,10 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import {
-  Printer,
   Download,
-  FileSpreadsheet,
   FileText,
-  Image as ImageIcon,
   BarChart3,
   PieChart,
   TrendingUp,
@@ -22,8 +19,9 @@ import {
   Check,
   Filter,
   Coffee,
+  Receipt,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AssignedManager, AssignedBoss } from '../types';
+import { Employee, Attendance, AdvanceRequest, AssignedManager, AssignedBoss, CompanyExpense } from '../types';
 import {
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
@@ -32,11 +30,18 @@ import {
   formatCurrency as baseFormatCurrency,
   formatAdvanceDateTime,
 } from '../utils';
+import {
+  generateMasterCompanyPdfReport,
+  generateExpensesPdfReport,
+  generateSingleEmployeePdfReport,
+  summarizeExpensesByManager,
+} from '../utils/pdfReportGenerator';
 
 interface ReportsCenterProps {
   employees: Employee[];
   attendances: Attendance[];
   advances: AdvanceRequest[];
+  expenses?: CompanyExpense[];
   managers?: AssignedManager[];
   bosses?: AssignedBoss[];
   company?: import('../types').Company;
@@ -45,7 +50,7 @@ interface ReportsCenterProps {
   selectedMonth: string;
   availableMonths: string[];
   onSelectMonth: (month: string) => void;
-  initialReportMode?: 'all' | 'single';
+  initialReportMode?: 'all' | 'single' | 'expenses';
   initialEmployeeId?: string;
   formatMonthDisplay: (monthKey: string) => string;
 }
@@ -54,6 +59,7 @@ export default function ReportsCenter({
   employees,
   attendances,
   advances,
+  expenses = [],
   managers = [],
   bosses = [],
   company,
@@ -78,7 +84,7 @@ export default function ReportsCenter({
     [employees]
   );
 
-  const [reportMode, setReportMode] = useState<'all' | 'single'>(initialReportMode);
+  const [reportMode, setReportMode] = useState<'all' | 'single' | 'expenses'>(initialReportMode);
   const [selectedEmpId, setSelectedEmpId] = useState<string>(
     initialEmployeeId && activeEmployees.some((e) => e.id === initialEmployeeId)
       ? initialEmployeeId
@@ -86,7 +92,7 @@ export default function ReportsCenter({
   );
 
   const lastInitialEmployeeIdRef = useRef<string | undefined>(initialEmployeeId);
-  const lastInitialModeRef = useRef<'all' | 'single' | undefined>(initialReportMode);
+  const lastInitialModeRef = useRef<'all' | 'single' | 'expenses' | undefined>(initialReportMode);
 
   // Sync when parent passes a new initialEmployeeId or mode
   React.useEffect(() => {
@@ -115,6 +121,7 @@ export default function ReportsCenter({
   const [includeSections, setIncludeSections] = useState({
     charts: true,
     payroll: true,
+    expenses: true,
     directory: true,
     shifts: true,
     advances: true,
@@ -149,6 +156,21 @@ export default function ReportsCenter({
     if (selectedMonth === 'all') return validAdvances;
     return validAdvances.filter((ad) => ad.date.startsWith(selectedMonth));
   }, [validAdvances, selectedMonth]);
+
+  const periodExpenses = useMemo(() => {
+    if (selectedMonth === 'all') return expenses;
+    return expenses.filter((ex) => ex.date?.startsWith(selectedMonth));
+  }, [expenses, selectedMonth]);
+
+  const totalOtherCosts = useMemo(
+    () => Math.round(periodExpenses.reduce((sum, ex) => sum + ex.amount, 0) * 100) / 100,
+    [periodExpenses]
+  );
+
+  const expensesByManager = useMemo(
+    () => summarizeExpensesByManager(periodExpenses),
+    [periodExpenses]
+  );
 
   const autoAbsences = useMemo(
     () => detectAutoAbsences(employees, attendances, '2026-07-12'),
@@ -316,719 +338,66 @@ export default function ReportsCenter({
     return Math.round(diff * 10) / 10;
   }, [targetEmployeeRow]);
 
-  // 1. Trigger Browser Print
-  const handlePrintReport = () => {
-    triggerFeedback('Preparing formatted report for printing...');
-    setTimeout(() => {
-      window.print();
-    }, 100);
-  };
-
-  // 2. Download Standalone Printable HTML Report (includes all SVG Graphical Charts & Tables)
-  const handleDownloadHTMLReport = () => {
-    if (!printableAreaRef.current) return;
-    const reportHTML = printableAreaRef.current.innerHTML;
-    const titleText =
-      reportMode === 'single' && targetEmployeeRow
-        ? `Employee_Report_${targetEmployeeRow.employee.name.replace(/\s+/g, '_')}_${selectedMonth}`
-        : `Company_Master_Report_All_Things_${selectedMonth}`;
-
-    const fullHtmlDoc = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>${titleText.replace(/_/g, ' ')}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; padding: 24px; }
-    .report-container { max-width: 1180px; margin: 0 auto; background: #ffffff; padding: 32px; border-radius: 16px; border: 1px solid #e2e8f0; }
-    @media print {
-      body { background: #ffffff; padding: 0; }
-      .report-container { border: none; padding: 0; max-width: 100%; }
-      .no-print { display: none !important; }
-    }
-  </style>
-</head>
-<body>
-  <div class="no-print" style="max-width:1180px;margin:0 auto 16px auto;display:flex;justify-content:space-between;align-items:center;background:#1e293b;color:#fff;padding:12px 20px;border-radius:12px;">
-    <span style="font-size:13px;font-weight:700;">Downloaded Official Report • Ready to Print or Save as PDF</span>
-    <button onclick="window.print()" style="background:#4f46e5;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">Print / Save as PDF</button>
-  </div>
-  <div class="report-container">
-    ${reportHTML}
-  </div>
-</body>
-</html>`;
-
-    const blob = new Blob([fullHtmlDoc], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${titleText}.html`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    triggerFeedback(`Downloaded printable report (${titleText}.html)`);
-  };
-
-  // 3. Download CSV Report (All Things or Single Employee)
-  const escapeCSV = (val: string | number | undefined | null) => {
-    const str = String(val ?? '');
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
-  const handleDownloadCSV = () => {
-    const lines: string[] = [];
+  // Single PDF Export Handler (PDF format only)
+  const handleDownloadPdf = () => {
+    const currencyOpts = {
+      currencySymbol: activeCurrencySymbol,
+      currencyCode: activeCurrencyCode,
+    };
     const periodLabel = formatMonthDisplay(selectedMonth);
-    const generatedAt = new Date().toLocaleString();
 
-    if (reportMode === 'single' && targetEmployeeRow) {
-      const emp = targetEmployeeRow.employee;
-      const sum = targetEmployeeRow.summary;
-      const designation =
-        emp.designation ||
-        (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff');
-
-      lines.push(`SINGLE EMPLOYEE COMPREHENSIVE REPORT`);
-      lines.push(`Generated At,${escapeCSV(generatedAt)}`);
-      lines.push(`Report Period,${escapeCSV(periodLabel)}`);
-      lines.push('');
-
-      lines.push(`1. EMPLOYEE PROFILE & COMPENSATION SCHEDULE`);
-      lines.push(`Field,Value`);
-      lines.push(`Employee Name,${escapeCSV(emp.name)}`);
-      lines.push(`Employee ID,${escapeCSV(emp.id)}`);
-      lines.push(`Designation (Set by Manager),${escapeCSV(designation)}`);
-      lines.push(`Email,${escapeCSV(emp.email)}`);
-      lines.push(`Status,${escapeCSV(emp.status || 'active')}`);
-      lines.push(
-        `Employment Type,${escapeCSV(emp.employeeType === 'full-time' ? 'Full-Time' : 'Part-Time')}`
-      );
-      lines.push(
-        `Fixed Attendance / OT Window,${escapeCSV(`${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}`)}`
-      );
-      if (emp.employeeType === 'full-time') {
-        lines.push(`Fixed Monthly Base Salary ($),${escapeCSV(emp.fixedSalary || 0)}`);
-        lines.push(`Overtime Rate ($/hr),${escapeCSV(emp.hourlyRate)}`);
-      } else {
-        lines.push(`Hourly Rate ($/hr),${escapeCSV(emp.hourlyRate)}`);
-      }
-      lines.push(`Night Shift Bonus ($/shift),${escapeCSV(emp.nightBonus)}`);
-      lines.push(`Customized Days Off,${escapeCSV((emp.daysOff || []).join(' | '))}`);
-      lines.push('');
-
-      lines.push(`2. PAYROLL & HOURS SUMMARY (${periodLabel})`);
-      lines.push(`Metric,Value`);
-      lines.push(`Total Shifts Worked,${escapeCSV(targetEmployeeRow.shifts.length)}`);
-      lines.push(`Regular Hours Worked,${escapeCSV(targetEmployeeRow.regularHours)}`);
-      lines.push(`Overtime Hours Worked,${escapeCSV(sum.overtimeHours)}`);
-      lines.push(`Total Hours Worked,${escapeCSV(sum.totalHours)}`);
-      lines.push(`Overtime Pay ($),${escapeCSV(sum.overtimePay)}`);
-      lines.push(`Night Shifts Logged,${escapeCSV(sum.nightShiftsCount)}`);
-      lines.push(`Night Bonus Total ($),${escapeCSV(sum.nightBonusTotal)}`);
-      lines.push(`Gross Salary ($),${escapeCSV(sum.grossSalary)}`);
-      lines.push(`Approved Salary Advances ($),${escapeCSV(sum.approvedAdvances)}`);
-      lines.push(`Net Running Salary ($),${escapeCSV(sum.netSalary)}`);
-      lines.push(`Late Shifts Count,${escapeCSV(targetEmployeeRow.lateCount)}`);
-      lines.push(
-        `Unauthorized Absences Count,${escapeCSV(emp.unauthorizedAbsences?.length || 0)}`
-      );
-      lines.push('');
-
-      lines.push(`3. SHIFT ATTENDANCE & OVERTIME LOGS`);
-      lines.push(
-        `Date,Shift Type,Clock In,Clock Out,Total Hours,Regular Hours,Overtime Hours,Overtime Pay ($),Night Bonus ($),Missed Hours,Punctuality Status`
-      );
-      singleEmployeeDetailedShifts.forEach((item) => {
-        const { attendance: att, metrics, regHours } = item;
-        lines.push(
-          [
-            att.date,
-            att.shiftType,
-            att.clockIn,
-            att.clockOut,
-            att.hoursWorked,
-            regHours,
-            metrics.overtimeHours,
-            metrics.overtimePay,
-            metrics.nightBonusPay,
-            emp.employeeType === 'full-time' ? metrics.unworkedHours : 0,
-            att.isLate ? 'LATE' : 'On Time',
-          ]
-            .map(escapeCSV)
-            .join(',')
-        );
+    if (reportMode === 'expenses') {
+      generateExpensesPdfReport({
+        expenses: periodExpenses,
+        company,
+        periodLabel,
+        selectedMonth,
+        currency: currencyOpts,
+        totalPayrollCost: companyTotals.net,
       });
-      lines.push('');
-
-      lines.push(`4. SALARY ADVANCE REQUESTS`);
-      lines.push(`Date,Time,Amount ($),Status`);
-      targetEmployeeRow.advances.forEach((adv) => {
-        lines.push([adv.date, adv.time || '', adv.amount, adv.status].map(escapeCSV).join(','));
-      });
-      lines.push('');
-
-      lines.push(`5. UNAUTHORIZED ABSENCES & WARNINGS`);
-      lines.push(
-        `Unauthorized Absence Dates,${escapeCSV((emp.unauthorizedAbsences || []).join(' | ') || 'None')}`
-      );
-      lines.push(`Manager Warnings,${escapeCSV((emp.warnings || []).join(' | ') || 'None')}`);
-
-      const filename = `Employee_Report_${emp.name.replace(/\s+/g, '_')}_${selectedMonth}.csv`;
-      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      triggerFeedback(`Downloaded CSV spreadsheet (${filename})`);
+      triggerFeedback('Downloaded Other Costs PDF report.');
       return;
     }
 
-    // ALL THINGS MASTER CSV REPORT
-    lines.push(`COMPANY MASTER REPORT - ALL THINGS`);
-    lines.push(`Generated At,${escapeCSV(generatedAt)}`);
-    lines.push(`Report Period,${escapeCSV(periodLabel)}`);
-    lines.push('');
-
-    lines.push(`1. EXECUTIVE COMPANY KPI SUMMARY`);
-    lines.push(`Metric,Value`);
-    lines.push(`Active Employees,${escapeCSV(activeEmployees.length)}`);
-    lines.push(`Pending Registrations,${escapeCSV(pendingEmployees.length)}`);
-    lines.push(`Total Shifts Logged,${escapeCSV(companyTotals.totalShifts)}`);
-    lines.push(`Total Hours Worked,${escapeCSV(companyTotals.totalHours)}`);
-    lines.push(`Total Overtime Hours,${escapeCSV(companyTotals.overtimeHours)}`);
-    lines.push(`Total Overtime Pay ($),${escapeCSV(companyTotals.overtimePay)}`);
-    lines.push(`Total Night Bonus Pay ($),${escapeCSV(companyTotals.nightBonusTotal)}`);
-    lines.push(`Total Company Gross Payroll ($),${escapeCSV(companyTotals.gross)}`);
-    lines.push(`Total Approved Advances ($),${escapeCSV(companyTotals.approvedAdvances)}`);
-    lines.push(`Total Net Payroll Liability ($),${escapeCSV(companyTotals.net)}`);
-    lines.push(`Total Late Shifts,${escapeCSV(companyTotals.lateShifts)}`);
-    lines.push(`Total Unauthorized Absences,${escapeCSV(companyTotals.manualAbsences)}`);
-    lines.push(`Auto-Detected Missed Workdays,${escapeCSV(companyTotals.autoAbsencesCount)}`);
-    lines.push('');
-
-    lines.push(`2. ALL EMPLOYEES DIRECTORY, DESIGNATION & PAYROLL SUMMARY`);
-    lines.push(
-      `Employee ID,Name,Designation,Status,Employment Type,Email,Duty / OT Window,Fixed Salary ($),Hourly/OT Rate ($/hr),Night Bonus ($),Days Off,Shifts Count,Regular Hours,Overtime Hours,Total Hours,Overtime Pay ($),Night Bonus Total ($),Gross Salary ($),Approved Advances ($),Net Running Salary ($),Late Shifts,Absences`
-    );
-    employeeReportRows.forEach((row) => {
-      const emp = row.employee;
-      const sum = row.summary;
-      const designation =
-        emp.designation ||
-        (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff');
-      lines.push(
-        [
-          emp.id,
-          emp.name,
-          designation,
-          emp.status || 'active',
-          emp.employeeType || 'part-time',
-          emp.email,
-          `${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}`,
-          emp.employeeType === 'full-time' ? emp.fixedSalary || 0 : 0,
-          emp.hourlyRate,
-          emp.nightBonus,
-          (emp.daysOff || []).join(' | '),
-          row.shifts.length,
-          row.regularHours,
-          sum.overtimeHours,
-          sum.totalHours,
-          sum.overtimePay,
-          sum.nightBonusTotal,
-          sum.grossSalary,
-          sum.approvedAdvances,
-          sum.netSalary,
-          row.lateCount,
-          emp.unauthorizedAbsences?.length || 0,
-        ]
-          .map(escapeCSV)
-          .join(',')
-      );
-    });
-    lines.push('');
-
-    lines.push(`3. ALL SHIFT ATTENDANCE LOGS (${periodLabel})`);
-    lines.push(
-      `Shift ID,Employee Name,Designation,Employment Type,Date,Shift Type,Clock In,Clock Out,Total Hours,Overtime Hours,Overtime Pay ($),Punctuality`
-    );
-    periodAttendances
-      .slice()
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .forEach((att) => {
-        const emp = employees.find((e) => e.id === att.employeeId);
-        const metrics = emp ? calculateFullTimeShiftMetrics(att, emp) : null;
-        const designation = emp
-          ? emp.designation ||
-            (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
-          : 'Staff';
-        lines.push(
-          [
-            att.id,
-            emp?.name || 'Staff',
-            designation,
-            emp?.employeeType || 'part-time',
-            att.date,
-            att.shiftType,
-            att.clockIn,
-            att.clockOut,
-            att.hoursWorked,
-            metrics?.overtimeHours || 0,
-            metrics?.overtimePay || 0,
-            att.isLate ? 'LATE' : 'On Time',
-          ]
-            .map(escapeCSV)
-            .join(',')
-        );
-      });
-    lines.push('');
-
-    lines.push(`4. ALL SALARY ADVANCE REQUESTS (${periodLabel})`);
-    lines.push(`Advance ID,Employee Name,Designation,Date,Time,Amount ($),Status`);
-    periodAdvances
-      .slice()
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .forEach((adv) => {
-        const emp = employees.find((e) => e.id === adv.employeeId);
-        const designation = emp
-          ? emp.designation ||
-            (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
-          : 'Staff';
-        lines.push(
-          [
-            adv.id,
-            emp?.name || 'Staff',
-            designation,
-            adv.date,
-            adv.time || '',
-            adv.amount,
-            adv.status,
-          ]
-            .map(escapeCSV)
-            .join(',')
-        );
-      });
-    lines.push('');
-
-    lines.push(`5. ALL UNAUTHORIZED & AUTO-DETECTED ABSENCES`);
-    lines.push(`Type,Employee Name,Designation,Date,Day of Week`);
-    activeEmployees.forEach((emp) => {
-      const designation =
-        emp.designation ||
-        (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff');
-      (emp.unauthorizedAbsences || []).forEach((dateStr) => {
-        lines.push(
-          ['Manual Unauthorized Absence', emp.name, designation, dateStr, 'Scheduled Workday']
-            .map(escapeCSV)
-            .join(',')
-        );
-      });
-    });
-    autoAbsences.forEach((aa) => {
-      const emp = employees.find((e) => e.id === aa.employeeId);
-      const designation = emp
-        ? emp.designation ||
-          (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')
-        : 'Staff';
-      lines.push(
-        ['Auto-Detected Absence', aa.employeeName, designation, aa.date, aa.dayOfWeek]
-          .map(escapeCSV)
-          .join(',')
-      );
-    });
-
-    const filename = `Company_Master_Report_All_Things_${selectedMonth}.csv`;
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    triggerFeedback(`Downloaded complete CSV report (${filename})`);
-  };
-
-  // 4. Download High-Resolution PNG Graphical Chart Report Image
-  const handleDownloadChartPNG = () => {
-    const canvas = document.createElement('canvas');
-    const scale = 2;
-    const width = 1200;
-    const height = 820;
-    canvas.width = width * scale;
-    canvas.height = height * scale;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.scale(scale, scale);
-
-    // Background
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 0, width, height);
-
-    // Header Banner
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(32, 28, width - 64, 96);
-
-    ctx.fillStyle = '#818cf8';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText(
-      reportMode === 'single'
-        ? 'OFFICIAL SINGLE EMPLOYEE PERFORMANCE & PAYROLL REPORT'
-        : 'OFFICIAL COMPANY-WIDE MASTER REPORT (ALL THINGS)',
-      56,
-      58
-    );
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 24px sans-serif';
-    const mainTitle =
-      reportMode === 'single' && targetEmployeeRow
-        ? `${targetEmployeeRow.employee.name} — ${
-            targetEmployeeRow.employee.designation ||
-            (targetEmployeeRow.employee.employeeType === 'full-time'
-              ? 'Full-Time Staff'
-              : 'Part-Time Staff')
-          }`
-        : `Operations & Payroll Master Report (${formatMonthDisplay(selectedMonth)})`;
-    ctx.fillText(mainTitle, 56, 90);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '12px sans-serif';
-    ctx.fillText(
-      `Period: ${formatMonthDisplay(selectedMonth)}   |   Generated: ${new Date().toLocaleDateString()}`,
-      56,
-      112
-    );
-
-    if (reportMode === 'single' && targetEmployeeRow) {
-      const emp = targetEmployeeRow.employee;
-      const sum = targetEmployeeRow.summary;
-
-      // 4 KPI Boxes
-      const kpis = [
-        {
-          label: 'NET RUNNING SALARY',
-          val: formatCurrency(sum.netSalary),
-          sub: `Gross: ${activeCurrencySymbol}${sum.grossSalary} | Adv: -${activeCurrencySymbol}${sum.approvedAdvances}`,
-          color: '#4f46e5',
-        },
-        {
-          label: 'TOTAL HOURS WORKED',
-          val: `${sum.totalHours} hrs`,
-          sub: `Regular: ${targetEmployeeRow.regularHours}h | OT: +${sum.overtimeHours}h`,
-          color: '#059669',
-        },
-        {
-          label: 'OVERTIME EARNED',
-          val: `+${activeCurrencySymbol}${sum.overtimePay}`,
-          sub: `Window: ${emp.dutyStartTime || '09:00'}-${emp.dutyEndTime || '18:00'}`,
-          color: '#d97706',
-        },
-        {
-          label: 'SHIFTS & PUNCTUALITY',
-          val: `${targetEmployeeRow.shifts.length} Shifts`,
-          sub: `${targetEmployeeRow.lateCount} Late | ${emp.unauthorizedAbsences?.length || 0} Absences`,
-          color: '#0284c7',
-        },
-      ];
-
-      kpis.forEach((k, idx) => {
-        const bx = 32 + idx * 288;
-        const by = 144;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx, by, 272, 100);
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.strokeRect(bx, by, 272, 100);
-        ctx.fillStyle = k.color;
-        ctx.fillRect(bx, by, 6, 100);
-
-        ctx.fillStyle = '#64748b';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(k.label, bx + 20, by + 28);
-
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 24px monospace';
-        ctx.fillText(k.val, bx + 20, by + 62);
-
-        ctx.fillStyle = '#475569';
-        ctx.font = '11px sans-serif';
-        ctx.fillText(k.sub, bx + 20, by + 84);
-      });
-
-      // Left Chart Box: Shift Hours & Overtime Bar Chart
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(32, 264, 720, 340);
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.strokeRect(32, 264, 720, 340);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 15px sans-serif';
-      ctx.fillText('Shift-by-Shift Hours & Overtime Graphical Chart', 52, 294);
-      ctx.fillStyle = '#64748b';
-      ctx.font = '12px sans-serif';
-      ctx.fillText('Indigo = Regular Hours   |   Emerald = Overtime Hours', 52, 314);
-
-      const shiftsSlice = singleEmployeeDetailedShifts.slice(-12);
-      const maxH = Math.max(
-        12,
-        ...shiftsSlice.map((s) => s.attendance.hoursWorked),
-        scheduledDailyHours
-      );
-      const chartLeft = 68;
-      const chartBottom = 560;
-      const chartHeight = 210;
-      const chartWidth = 650;
-
-      // Grid lines
-      ctx.strokeStyle = '#f1f5f9';
-      for (let i = 0; i <= 4; i++) {
-        const gy = chartBottom - (i / 4) * chartHeight;
-        ctx.beginPath();
-        ctx.moveTo(chartLeft, gy);
-        ctx.lineTo(chartLeft + chartWidth, gy);
-        ctx.stroke();
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '10px monospace';
-        ctx.fillText(`${Math.round((maxH * i) / 4)}h`, 42, gy + 4);
+    if (reportMode === 'single') {
+      const targetEmp = targetEmployeeRow?.employee;
+      if (!targetEmp) {
+        triggerFeedback('Select an employee to export a PDF report.');
+        return;
       }
-
-      if (shiftsSlice.length === 0) {
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '14px sans-serif';
-        ctx.fillText('No shifts logged in this period.', chartLeft + 200, chartBottom - 100);
-      } else {
-        const barSlot = chartWidth / shiftsSlice.length;
-        const barW = Math.min(36, barSlot * 0.6);
-
-        shiftsSlice.forEach((item, idx) => {
-          const x = chartLeft + idx * barSlot + (barSlot - barW) / 2;
-          const regH = (item.regHours / maxH) * chartHeight;
-          const otH = (item.metrics.overtimeHours / maxH) * chartHeight;
-
-          // Regular bar
-          ctx.fillStyle = '#4f46e5';
-          ctx.fillRect(x, chartBottom - regH, barW, regH);
-
-          // OT bar stacked on top
-          if (otH > 0) {
-            ctx.fillStyle = '#10b981';
-            ctx.fillRect(x, chartBottom - regH - otH, barW, otH);
-          }
-
-          // Label
-          ctx.fillStyle = '#0f172a';
-          ctx.font = 'bold 10px monospace';
-          ctx.fillText(
-            `${item.attendance.hoursWorked}h`,
-            x + 2,
-            chartBottom - regH - otH - 6
-          );
-
-          ctx.fillStyle = '#64748b';
-          ctx.font = '10px monospace';
-          ctx.fillText(item.attendance.date.slice(5), x, chartBottom + 16);
-        });
-      }
-
-      // Right Chart Box: Compensation Breakdown
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(772, 264, 396, 340);
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.strokeRect(772, 264, 396, 340);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 15px sans-serif';
-      ctx.fillText('Earnings & Deductions Breakdown', 792, 294);
-
-      const compBars = [
-        {
-          label: emp.employeeType === 'full-time' ? 'Fixed Base Salary' : 'Regular Hourly Pay',
-          amount: targetEmployeeRow.regularPay,
-          color: '#4f46e5',
-        },
-        {
-          label: 'Overtime Pay',
-          amount: sum.overtimePay,
-          color: '#10b981',
-        },
-        {
-          label: 'Night Shift Bonuses',
-          amount: sum.nightBonusTotal,
-          color: '#8b5cf6',
-        },
-        {
-          label: 'Approved Advances (Deducted)',
-          amount: sum.approvedAdvances,
-          color: '#f43f5e',
-        },
-      ];
-      const maxComp = Math.max(100, ...compBars.map((c) => c.amount), sum.grossSalary);
-
-      compBars.forEach((cb, i) => {
-        const y = 340 + i * 62;
-        ctx.fillStyle = '#334155';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.fillText(cb.label, 792, y);
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 12px monospace';
-        ctx.fillText(`${activeCurrencySymbol}${cb.amount.toFixed(2)}`, 1090, y);
-
-        ctx.fillStyle = '#f1f5f9';
-        ctx.fillRect(792, y + 10, 356, 16);
-        ctx.fillStyle = cb.color;
-        ctx.fillRect(792, y + 10, Math.max(4, (cb.amount / maxComp) * 356), 16);
+      generateSingleEmployeePdfReport({
+        employee: targetEmp,
+        attendances: periodAttendances,
+        advances: periodAdvances,
+        company,
+        periodLabel,
+        selectedMonth,
+        currency: currencyOpts,
       });
-
-      // Footer Summary Strip
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(32, 624, width - 64, 164);
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.strokeRect(32, 624, width - 64, 164);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText('Employee Profile & Schedule Summary', 52, 654);
-
-      ctx.fillStyle = '#475569';
-      ctx.font = '12px sans-serif';
-      ctx.fillText(
-        `Designation: ${emp.designation || (emp.employeeType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff')}   |   Type: ${emp.employeeType === 'full-time' ? 'Full-Time' : 'Part-Time'}${emp.employeeType === 'part-time' ? `   |   Assigned Shift: ${emp.assignedShiftType || 'Day'}   |   Break: ${Math.floor((emp.breakTimeMinutes ?? 60) / 60)}h ${(emp.breakTimeMinutes ?? 60) % 60}m (-${sum.totalBreakHours}h ded)` : ''}`,
-        52,
-        684
-      );
-      ctx.fillText(
-        `Fixed Attendance / OT Window: ${emp.dutyStartTime || '09:00'} - ${emp.dutyEndTime || '18:00'}   |   Rate: ${activeCurrencySymbol}${emp.hourlyRate}/hr   |   Night Bonus: ${activeCurrencySymbol}${emp.nightBonus}/shift   |   Days Off: ${(emp.daysOff || []).join(', ')}`,
-        52,
-        712
-      );
-      ctx.fillText(
-        `Gross Salary: ${activeCurrencySymbol}${sum.grossSalary.toFixed(2)} (Paid Hours: ${sum.totalHours}h)   |   Approved Advances: -${activeCurrencySymbol}${sum.approvedAdvances.toFixed(2)}   |   Final Net Payable: ${formatCurrency(sum.netSalary)}`,
-        52,
-        740
-      );
-    } else {
-      // ALL THINGS SNAPSHOT
-      const kpis = [
-        {
-          label: 'TOTAL NET PAYROLL',
-          val: formatCurrency(companyTotals.net),
-          sub: `Gross: ${activeCurrencySymbol}${companyTotals.gross} | Adv: -${activeCurrencySymbol}${companyTotals.approvedAdvances}`,
-          color: '#4f46e5',
-        },
-        {
-          label: 'ACTIVE STAFF & SHIFTS',
-          val: `${activeEmployees.length} Staff / ${companyTotals.totalShifts} Shifts`,
-          sub: `${companyTotals.dayShifts} Day | ${companyTotals.nightShifts} Night`,
-          color: '#059669',
-        },
-        {
-          label: 'TOTAL HOURS & OVERTIME',
-          val: `${companyTotals.totalHours} hrs`,
-          sub: `Overtime: +${companyTotals.overtimeHours}h (${activeCurrencySymbol}${companyTotals.overtimePay})`,
-          color: '#d97706',
-        },
-        {
-          label: 'ATTENDANCE AUDIT',
-          val: `${companyTotals.lateShifts} Late Shifts`,
-          sub: `${companyTotals.manualAbsences + companyTotals.autoAbsencesCount} Total Absences`,
-          color: '#e11d48',
-        },
-      ];
-
-      kpis.forEach((k, idx) => {
-        const bx = 32 + idx * 288;
-        const by = 144;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx, by, 272, 100);
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.strokeRect(bx, by, 272, 100);
-        ctx.fillStyle = k.color;
-        ctx.fillRect(bx, by, 6, 100);
-
-        ctx.fillStyle = '#64748b';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(k.label, bx + 20, by + 28);
-
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 22px monospace';
-        ctx.fillText(k.val, bx + 20, by + 62);
-
-        ctx.fillStyle = '#475569';
-        ctx.font = '11px sans-serif';
-        ctx.fillText(k.sub, bx + 20, by + 84);
-      });
-
-      // Employee Payroll Comparison Chart
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(32, 264, width - 64, 520);
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.strokeRect(32, 264, width - 64, 520);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 16px sans-serif';
-      ctx.fillText('Employee Payroll, Hours & Overtime Graphical Comparison', 56, 298);
-
-      const rowsSlice = employeeReportRows.slice(0, 10);
-      const maxGross = Math.max(100, ...rowsSlice.map((r) => r.summary.grossSalary));
-
-      rowsSlice.forEach((r, idx) => {
-        const y = 335 + idx * 42;
-        const desig =
-          r.employee.designation ||
-          (r.employee.employeeType === 'full-time' ? 'Full-Time' : 'Part-Time');
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.fillText(`${r.employee.name} (${desig})`, 56, y + 14);
-
-        const barStart = 340;
-        const maxBarW = 580;
-        const wReg = (r.regularPay / maxGross) * maxBarW;
-        const wOt = (r.summary.overtimePay / maxGross) * maxBarW;
-        const wNight = (r.summary.nightBonusTotal / maxGross) * maxBarW;
-
-        ctx.fillStyle = '#f1f5f9';
-        ctx.fillRect(barStart, y, maxBarW, 20);
-
-        ctx.fillStyle = '#4f46e5';
-        ctx.fillRect(barStart, y, wReg, 20);
-        ctx.fillStyle = '#10b981';
-        ctx.fillRect(barStart + wReg, y, wOt, 20);
-        ctx.fillStyle = '#8b5cf6';
-        ctx.fillRect(barStart + wReg + wOt, y, wNight, 20);
-
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 12px monospace';
-        ctx.fillText(
-          `Gross: ${activeCurrencySymbol}${r.summary.grossSalary} | Net: ${formatCurrency(r.summary.netSalary)} (${r.summary.totalHours}h, +${r.summary.overtimeHours}h OT)`,
-          barStart + maxBarW + 16,
-          y + 15
-        );
-      });
+      triggerFeedback(`Downloaded PDF report for ${targetEmp.name}.`);
+      return;
     }
 
-    const filename =
-      reportMode === 'single' && targetEmployeeRow
-        ? `Employee_Chart_Report_${targetEmployeeRow.employee.name.replace(/\s+/g, '_')}_${selectedMonth}.png`
-        : `Company_Master_Chart_Report_${selectedMonth}.png`;
-
-    const dataUrl = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    triggerFeedback(`Downloaded high-res chart report (${filename})`);
+    generateMasterCompanyPdfReport({
+      company,
+      employees,
+      attendances: periodAttendances,
+      advances: periodAdvances,
+      expenses: periodExpenses,
+      periodLabel,
+      selectedMonth,
+      currency: currencyOpts,
+      includeSections: {
+        payroll: includeSections.payroll,
+        shifts: includeSections.shifts,
+        advances: includeSections.advances,
+        expenses: includeSections.expenses,
+        absences: includeSections.absences,
+      },
+    });
+    triggerFeedback('Downloaded complete company PDF report.');
   };
+
 
   return (
     <div className="space-y-6" id="reports-center-wrapper">
@@ -1048,53 +417,23 @@ export default function ReportsCenter({
               </span>
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mt-1">
-              Print or Download Complete Reports & Graphical Charts
+              Download Complete PDF Reports
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Generate comprehensive company-wide reports for all records or inspect a single employee report with interactive graphical charts.
+              Export clean PDF reports for all company operations, Other Costs & manager expenses, or a single employee.
             </p>
           </div>
 
-          {/* Primary Print & Download Action Buttons */}
+          {/* PDF-Only Download Action */}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              id="btn-print-report"
-              onClick={handlePrintReport}
-              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              id="btn-download-pdf-report"
+              onClick={handleDownloadPdf}
+              className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
-              <Printer className="w-4 h-4 text-indigo-400" />
-              <span>Print Report / Save PDF</span>
-            </button>
-
-            <button
-              type="button"
-              id="btn-download-html-report"
-              onClick={handleDownloadHTMLReport}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <FileText className="w-4 h-4" />
-              <span>Download Full Report (.HTML)</span>
-            </button>
-
-            <button
-              type="button"
-              id="btn-download-chart-png"
-              onClick={handleDownloadChartPNG}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <ImageIcon className="w-4 h-4" />
-              <span>Download Chart Image (.PNG)</span>
-            </button>
-
-            <button
-              type="button"
-              id="btn-download-csv-report"
-              onClick={handleDownloadCSV}
-              className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold rounded-xl shadow-2xs transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>Download Spreadsheet (.CSV)</span>
+              <Download className="w-4 h-4 text-indigo-400" />
+              <span>Download PDF Report</span>
             </button>
           </div>
         </div>
@@ -1113,32 +452,45 @@ export default function ReportsCenter({
             <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
               Report Scope
             </label>
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
               <button
                 type="button"
                 id="mode-all-things-report"
                 onClick={() => setReportMode('all')}
-                className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   reportMode === 'all'
                     ? 'bg-white text-indigo-950 shadow-xs border border-slate-200/80'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Users className="w-3.5 h-3.5 text-indigo-600" />
-                <span>All Things (Master Report)</span>
+                <span>Full Report</span>
+              </button>
+              <button
+                type="button"
+                id="mode-expenses-report"
+                onClick={() => setReportMode('expenses')}
+                className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  reportMode === 'expenses'
+                    ? 'bg-white text-teal-950 shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Receipt className="w-3.5 h-3.5 text-teal-600" />
+                <span>Other Costs</span>
               </button>
               <button
                 type="button"
                 id="mode-single-employee-report"
                 onClick={() => setReportMode('single')}
-                className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   reportMode === 'single'
                     ? 'bg-white text-indigo-950 shadow-xs border border-slate-200/80'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <User className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Single Employee + Charts</span>
+                <span>Employee</span>
               </button>
             </div>
           </div>
@@ -1147,7 +499,7 @@ export default function ReportsCenter({
           {reportMode === 'single' ? (
             <div className="md:col-span-4">
               <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                Select Employee for Graphical Report
+                Select Employee for PDF Report
               </label>
               <select
                 id="report-employee-selector"
@@ -1165,6 +517,13 @@ export default function ReportsCenter({
                 ))}
               </select>
             </div>
+          ) : reportMode === 'expenses' ? (
+            <div className="md:col-span-4">
+              <div className="px-3.5 py-2.5 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900 font-bold flex items-center justify-between gap-2">
+                <span>Other Costs ({periodExpenses.length} items)</span>
+                <span className="font-black">{formatCurrency(totalOtherCosts)}</span>
+              </div>
+            </div>
           ) : (
             <div className="md:col-span-4">
               <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
@@ -1175,6 +534,7 @@ export default function ReportsCenter({
                   [
                     { key: 'charts', label: 'Charts' },
                     { key: 'payroll', label: 'Payroll' },
+                    { key: 'expenses', label: 'Other Costs' },
                     { key: 'directory', label: 'Directory' },
                     { key: 'shifts', label: 'Shifts' },
                     { key: 'advances', label: 'Advances' },
@@ -1277,6 +637,8 @@ export default function ReportsCenter({
               <span>
                 {reportMode === 'single'
                   ? 'Official Single Employee Audit & Graphical Report'
+                  : reportMode === 'expenses'
+                  ? 'Official Other Costs & Manager Expenses Report'
                   : 'Official Organization Master Report — All Operations & Payroll'}
               </span>
             </div>
@@ -1288,6 +650,8 @@ export default function ReportsCenter({
                       ? 'Full-Time Staff'
                       : 'Part-Time Staff')
                   })`
+                : reportMode === 'expenses'
+                ? 'Company Expenses & Paid-By Manager Ledger'
                 : 'Complete Operations, Attendance, Overtime & Payroll Report'}
             </h2>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 mt-1.5">
@@ -1316,17 +680,25 @@ export default function ReportsCenter({
 
           <div className="bg-slate-800/90 border border-slate-700 px-4 py-3 rounded-xl text-left sm:text-right shrink-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              {reportMode === 'single' ? 'Employee Net Payable' : 'Total Company Net Liability'}
+              {reportMode === 'single'
+                ? 'Employee Net Payable'
+                : reportMode === 'expenses'
+                ? 'Total Other Costs'
+                : 'Total Company Cost (Payroll + Other)'}
             </span>
             <span className="text-2xl font-black font-mono tabular-nums text-emerald-400">
               {reportMode === 'single' && targetEmployeeRow
                 ? formatCurrency(targetEmployeeRow.summary.netSalary)
-                : formatCurrency(companyTotals.net)}
+                : reportMode === 'expenses'
+                ? formatCurrency(totalOtherCosts)
+                : formatCurrency(companyTotals.net + totalOtherCosts)}
             </span>
             <span className="text-[11px] text-slate-400 block font-mono tabular-nums">
               {reportMode === 'single' && targetEmployeeRow
                 ? `Gross: ${activeCurrencySymbol}${targetEmployeeRow.summary.grossSalary} · Adv: -${activeCurrencySymbol}${targetEmployeeRow.summary.approvedAdvances}`
-                : `Gross: ${activeCurrencySymbol}${companyTotals.gross} · Adv: -${activeCurrencySymbol}${companyTotals.approvedAdvances}`}
+                : reportMode === 'expenses'
+                ? `Payroll: ${formatCurrency(companyTotals.net)} · Combined: ${formatCurrency(companyTotals.net + totalOtherCosts)}`
+                : `Payroll: ${formatCurrency(companyTotals.net)} · Other: ${formatCurrency(totalOtherCosts)}`}
             </span>
           </div>
         </div>
@@ -2740,6 +2112,130 @@ export default function ReportsCenter({
                       </table>
                     </div>
                   )}
+                </div>
+              )}
+
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================================
+            OTHER COSTS & MANAGER EXPENSES (Standalone & Master Report Section)
+           =================================================================== */}
+        {((reportMode === 'all' && includeSections.expenses) || reportMode === 'expenses') && (
+          <div className="space-y-4" id="other-costs-report-section">
+            {reportMode === 'expenses' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-teal-200">
+                  <span className="text-[11px] font-bold text-teal-700 uppercase tracking-wider block">
+                    Other Costs (Separate)
+                  </span>
+                  <div className="text-2xl font-black text-teal-800 font-mono tabular-nums mt-1">
+                    {formatCurrency(totalOtherCosts)}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {periodExpenses.length} expense item(s) recorded
+                  </div>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-slate-200">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Net Payroll (Separate)
+                  </span>
+                  <div className="text-2xl font-black text-slate-900 font-mono tabular-nums mt-1">
+                    {formatCurrency(companyTotals.net)}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {activeEmployees.length} active employee(s)
+                  </div>
+                </div>
+                <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 text-white">
+                  <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider block">
+                    Grand Total Company Cost
+                  </span>
+                  <div className="text-2xl font-black text-emerald-400 font-mono tabular-nums mt-1">
+                    {formatCurrency(companyTotals.net + totalOtherCosts)}
+                  </div>
+                  <div className="text-xs text-slate-300 mt-1">
+                    Net Payroll + Other Costs combined
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-teal-50/50">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-teal-600" />
+                    Other Costs & Manager Expenses ({periodExpenses.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Separate expense ledger and combined total company cost.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold">
+                    Other Costs: {formatCurrency(totalOtherCosts)}
+                  </span>
+                  <span className="px-3 py-1 rounded-lg bg-slate-900 text-white font-extrabold">
+                    Grand Total (Payroll + Other): {formatCurrency(companyTotals.net + totalOtherCosts)}
+                  </span>
+                </div>
+              </div>
+
+              {expensesByManager.length > 0 && (
+                <div className="p-4 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 bg-slate-50/60">
+                  {expensesByManager.map((m) => (
+                    <div
+                      key={m.paidByEmail || m.paidById}
+                      className="p-3 bg-white rounded-xl border border-slate-200 flex items-center justify-between text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 truncate">{m.paidByName}</p>
+                        <p className="text-[11px] text-slate-500">{m.count} item(s)</p>
+                      </div>
+                      <span className="font-black text-teal-700">{formatCurrency(m.total)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {periodExpenses.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400 font-semibold">
+                  No other costs recorded for {formatMonthDisplay(selectedMonth)}.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
+                        <th className="py-2.5 px-4">Date</th>
+                        <th className="py-2.5 px-4">Cost Item</th>
+                        <th className="py-2.5 px-4">Category</th>
+                        <th className="py-2.5 px-4">Paid By</th>
+                        <th className="py-2.5 px-4">Notes</th>
+                        <th className="py-2.5 px-4 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {[...periodExpenses]
+                        .sort((a, b) => b.date.localeCompare(a.date))
+                        .map((exp) => (
+                          <tr key={exp.id}>
+                            <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">{exp.date}</td>
+                            <td className="py-2.5 px-4 font-bold text-slate-900">{exp.title}</td>
+                            <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">{exp.category}</td>
+                            <td className="py-2.5 px-4 whitespace-nowrap font-semibold text-slate-800">
+                              {exp.paidByName} ({exp.paidByRole === 'boss' ? 'Owner' : 'Manager'})
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-500">{exp.notes || '—'}</td>
+                            <td className="py-2.5 px-4 text-right font-black text-teal-700 whitespace-nowrap">
+                              {formatCurrency(exp.amount)}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>

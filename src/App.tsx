@@ -14,7 +14,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company, PlatformAdmin } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company, PlatformAdmin, CompanyExpense } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
@@ -69,10 +69,14 @@ import {
   onBossesChange,
   onCompaniesChange,
   onPlatformAdminsChange,
+  onExpensesChange,
   syncCompanyToDb,
   deleteCompanyCascadeFromDb,
   syncPlatformAdminToDb,
   deletePlatformAdminFromDb,
+  syncExpenseToDb,
+  deleteExpenseFromDb,
+  purgeAllDatabaseRecordsOnce,
   clearCompanyDbData,
   clearAllDbData,
   logOutFirebase,
@@ -155,7 +159,7 @@ export const deduplicateManagers = (list: AssignedManager[]): AssignedManager[] 
 
 export const deduplicatePlatformAdmins = (list: PlatformAdmin[]): PlatformAdmin[] => {
   const map = new Map<string, PlatformAdmin>();
-  for (const a of [...INITIAL_PLATFORM_ADMINS, ...list]) {
+  for (const a of list) {
     if (!a || !a.email) continue;
     const key = a.email.toLowerCase().trim();
     const existing = map.get(key);
@@ -163,7 +167,6 @@ export const deduplicatePlatformAdmins = (list: PlatformAdmin[]): PlatformAdmin[
       map.set(key, {
         ...existing,
         ...a,
-        isPrimary: key === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase() || a.isPrimary || existing?.isPrimary,
       });
     }
   }
@@ -344,7 +347,7 @@ export default function App() {
     return [];
   });
 
-  // Main Platform Admins (proyocollection@gmail.com + delegated email-added admins)
+  // Main Platform Admins (empty on fresh launch; primary admin is fully removable)
   const [platformAdmins, setPlatformAdmins] = useState<PlatformAdmin[]>(() => {
     const saved = localStorage.getItem('office_platform_admins');
     if (saved) {
@@ -354,6 +357,18 @@ export default function App() {
       } catch {}
     }
     return INITIAL_PLATFORM_ADMINS;
+  });
+
+  // Company Expenses / Other Costs (strictly scoped by companyId)
+  const [expenses, setExpenses] = useState<CompanyExpense[]>(() => {
+    const saved = localStorage.getItem('office_expenses');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
   });
 
   // User Profile Modal State (Access to details & password change)
@@ -384,9 +399,42 @@ export default function App() {
       });
   }, []);
 
-  // Real-time Firestore synchronization & Launch demo purge
+  // Real-time Firestore synchronization & One-time fresh launch database wipe
   useEffect(() => {
-    // Proactively purge any residual demo documents from Firestore so the database is clean for launch
+    // One-time full fresh-launch database purge (guarded by Firestore sentinel test/fresh_launch_v2)
+    purgeAllDatabaseRecordsOnce()
+      .then((didPurge) => {
+        if (didPurge) {
+          [
+            'office_auth_user',
+            'office_employees',
+            'office_attendance',
+            'office_advances',
+            'office_messages',
+            'office_managers',
+            'office_bosses',
+            'office_companies',
+            'office_platform_admins',
+            'office_expenses',
+            'office_selected_emp',
+            'office_executive_password',
+          ].forEach((k) => localStorage.removeItem(k));
+          setAuthUser(null);
+          setEmployees([]);
+          setAttendances([]);
+          setAdvances([]);
+          setMessages([]);
+          setManagers([]);
+          setBosses([]);
+          setCompanies([]);
+          setPlatformAdmins([]);
+          setExpenses([]);
+          setSelectedEmployeeId('');
+        }
+      })
+      .catch(() => {});
+
+    // Also clear any legacy demo documents
     purgeDemoDocumentsFromDb(
       DEMO_EMPLOYEE_IDS,
       DEMO_ATTENDANCE_IDS,
@@ -521,6 +569,16 @@ export default function App() {
       (err) => console.warn('Platform admins subscription notice:', err)
     );
 
+    const unsubscribeExpenses = onExpensesChange(
+      (firestoreExpenses) => {
+        setIsDbLive(true);
+        if (firestoreExpenses) {
+          setExpenses(firestoreExpenses);
+        }
+      },
+      (err) => console.warn('Expenses subscription notice:', err)
+    );
+
     // Also fetch initial bosses from backend Ktor / Express
     fetchBossesFromApi().then((apiBosses) => {
       if (apiBosses && apiBosses.length > 0) {
@@ -548,6 +606,7 @@ export default function App() {
       unsubscribeBosses();
       unsubscribeCompanies();
       unsubscribePlatformAdmins();
+      unsubscribeExpenses();
       unsubAuth();
     };
   }, []);
@@ -593,6 +652,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('office_platform_admins', JSON.stringify(platformAdmins));
   }, [platformAdmins]);
+
+  useEffect(() => {
+    localStorage.setItem('office_expenses', JSON.stringify(expenses));
+  }, [expenses]);
 
   useEffect(() => {
     localStorage.setItem('office_selected_emp', selectedEmployeeId);
@@ -1566,7 +1629,7 @@ export default function App() {
       status: initialStatus,
       createdAt: nowIso,
       ...(initialStatus === 'approved'
-        ? { approvedAt: nowIso, approvedBy: authUser?.email || PRIMARY_PLATFORM_ADMIN_EMAIL }
+        ? { approvedAt: nowIso, approvedBy: authUser?.email || 'platform-admin' }
         : {}),
     };
 
@@ -1654,11 +1717,45 @@ export default function App() {
     if (authUser?.role !== 'platform_admin') return;
     const target = platformAdmins.find((a) => a.id === adminId);
     if (!target) return;
-    if (target.isPrimary || target.email.toLowerCase() === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase()) {
-      throw new Error('The primary platform admin cannot be removed.');
-    }
     await deletePlatformAdminFromDb(adminId);
     setPlatformAdmins((prev) => prev.filter((a) => a.id !== adminId));
+    if (
+      authUser.id === adminId ||
+      authUser.email.toLowerCase() === target.email.toLowerCase()
+    ) {
+      try {
+        await logOutFirebase();
+      } catch {}
+      setAuthUser(null);
+      setAuthScreen('login');
+    }
+  };
+
+  const handleSetupInitialPlatformAdmin = async (
+    email: string,
+    name: string,
+    newPassword: string
+  ) => {
+    const trimmedEmail = email.trim().toLowerCase();
+    const newAdmin: PlatformAdmin = {
+      id: `padmin-${Date.now()}`,
+      email: trimmedEmail,
+      name: name.trim() || 'Platform Administrator',
+      password: newPassword,
+      isPrimary: true,
+      needsPasswordSetup: false,
+      assignedAt: new Date().toISOString(),
+      assignedBy: 'Initial Setup',
+    };
+    await syncPlatformAdminToDb(newAdmin);
+    setPlatformAdmins([newAdmin]);
+    setAuthUser({
+      id: newAdmin.id,
+      name: newAdmin.name || 'Platform Administrator',
+      email: newAdmin.email,
+      role: 'platform_admin',
+      emailVerified: true,
+    });
   };
 
   const handleSetPlatformAdminPassword = async (
@@ -1677,13 +1774,41 @@ export default function App() {
           email: trimmedEmail,
           name: 'Platform Admin',
           password: newPassword,
-          isPrimary: trimmedEmail === PRIMARY_PLATFORM_ADMIN_EMAIL.toLowerCase(),
+          isPrimary: false,
           needsPasswordSetup: false,
           assignedAt: new Date().toISOString(),
-          assignedBy: PRIMARY_PLATFORM_ADMIN_EMAIL,
+          assignedBy: authUser?.email || trimmedEmail,
         };
     await syncPlatformAdminToDb(updated);
     setPlatformAdmins((prev) => deduplicatePlatformAdmins([...prev, updated]));
+  };
+
+  // 14f. Company Expenses / Other Costs CRUD (strictly scoped by active companyId)
+  const handleAddExpense = async (
+    data: Omit<CompanyExpense, 'id' | 'companyId' | 'createdAt'>
+  ) => {
+    const companyId = authUser?.companyId || '';
+    if (!companyId) {
+      throw new Error('Company context is required to record an expense.');
+    }
+    const newExpense: CompanyExpense = {
+      ...data,
+      id: `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      companyId,
+      createdAt: new Date().toISOString(),
+    };
+    await syncExpenseToDb(newExpense);
+    setExpenses((prev) => [newExpense, ...prev]);
+  };
+
+  const handleUpdateExpense = async (updated: CompanyExpense) => {
+    await syncExpenseToDb(updated);
+    setExpenses((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+  };
+
+  const handleDeleteExpense = async (expenseId: string) => {
+    await deleteExpenseFromDb(expenseId);
+    setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
   };
 
   // 14e. Password Reset Link Dispatcher for ALL USERS
@@ -1707,12 +1832,14 @@ export default function App() {
         setAttendances((prev) => prev.filter((a) => a.companyId !== targetCompanyId));
         setAdvances((prev) => prev.filter((a) => a.companyId !== targetCompanyId));
         setMessages((prev) => prev.filter((m) => m.companyId !== targetCompanyId));
+        setExpenses((prev) => prev.filter((ex) => ex.companyId !== targetCompanyId));
         clearCompanyDbData(targetCompanyId).catch(console.error);
       } else {
         setEmployees([]);
         setAttendances([]);
         setAdvances([]);
         setMessages([]);
+        setExpenses([]);
         clearAllDbData().catch(console.error);
       }
       setSelectedEmployeeId('');
@@ -1760,6 +1887,7 @@ export default function App() {
         onRegister={handleRegisterEmployee}
         onOpenCompanyRegister={() => setAuthScreen('company_register')}
         onSetPlatformAdminPassword={handleSetPlatformAdminPassword}
+        onSetupInitialPlatformAdmin={handleSetupInitialPlatformAdmin}
       />
     );
   }
@@ -1789,6 +1917,9 @@ export default function App() {
   const companyBosses = authUser.role === 'platform_admin'
     ? []
     : bosses.filter((b) => matchesActiveCompany(b.companyId));
+  const companyExpenses = authUser.role === 'platform_admin'
+    ? []
+    : expenses.filter((ex) => matchesActiveCompany(ex.companyId));
 
   // Active employee context if employee is logged in
   const currentEmployee = companyEmployees.find(
@@ -2094,6 +2225,10 @@ export default function App() {
                 onToggleLate={handleToggleLate}
                 onToggleEmployeeStatus={handleToggleEmployeeStatus}
                 onToggleAttendanceEditLock={handleToggleAttendanceEditLock}
+                expenses={companyExpenses}
+                onAddExpense={handleAddExpense}
+                onUpdateExpense={handleUpdateExpense}
+                onDeleteExpense={handleDeleteExpense}
               />
             </motion.div>
           )}

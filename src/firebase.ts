@@ -20,6 +20,7 @@ import {
   setDoc,
   deleteDoc,
   onSnapshot,
+  getDoc,
   getDocFromServer,
   getDocs,
   writeBatch,
@@ -27,7 +28,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss, Company, PlatformAdmin } from './types';
+import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss, Company, PlatformAdmin, CompanyExpense } from './types';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
@@ -138,6 +139,7 @@ export const COLLECTIONS = {
   ATTENDANCE: 'attendance',
   ADVANCES: 'advances',
   MESSAGES: 'messages',
+  EXPENSES: 'expenses',
   MANAGERS: 'managers',
   BOSSES: 'bosses',
 };
@@ -169,6 +171,7 @@ export async function deleteCompanyCascadeFromDb(companyId: string): Promise<voi
       COLLECTIONS.ATTENDANCE,
       COLLECTIONS.ADVANCES,
       COLLECTIONS.MESSAGES,
+      COLLECTIONS.EXPENSES,
       COLLECTIONS.MANAGERS,
       COLLECTIONS.BOSSES,
     ];
@@ -194,6 +197,7 @@ export async function clearCompanyDbData(companyId?: string): Promise<void> {
       COLLECTIONS.ATTENDANCE,
       COLLECTIONS.ADVANCES,
       COLLECTIONS.MESSAGES,
+      COLLECTIONS.EXPENSES,
     ];
     for (const colName of collectionsToClear) {
       const snap = companyId
@@ -207,6 +211,71 @@ export async function clearCompanyDbData(companyId?: string): Promise<void> {
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, 'batch-clear-company');
+  }
+}
+
+// One-time fresh-launch purge guarded by a Firestore sentinel document (runs exactly once)
+export async function purgeAllDatabaseRecordsOnce(): Promise<boolean> {
+  const sentinelRef = doc(db, 'test', 'fresh_launch_v2');
+  try {
+    const sentinelSnap = await getDoc(sentinelRef);
+    if (sentinelSnap.exists()) {
+      return false;
+    }
+
+    const allCollections = [
+      COLLECTIONS.COMPANIES,
+      COLLECTIONS.PLATFORM_ADMINS,
+      COLLECTIONS.BOSSES,
+      COLLECTIONS.MANAGERS,
+      COLLECTIONS.EMPLOYEES,
+      COLLECTIONS.ATTENDANCE,
+      COLLECTIONS.ADVANCES,
+      COLLECTIONS.MESSAGES,
+      COLLECTIONS.EXPENSES,
+    ];
+
+    for (const colName of allCollections) {
+      const snap = await getDocs(collection(db, colName));
+      if (!snap.empty) {
+        const docs = snap.docs;
+        // Chunk batches below Firestore's 500-op limit
+        for (let i = 0; i < docs.length; i += 400) {
+          const batch = writeBatch(db);
+          docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      }
+    }
+
+    await setDoc(sentinelRef, {
+      status: 'fresh',
+      wipedAt: new Date().toISOString(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('Fresh launch purge check notice:', err);
+    return false;
+  }
+}
+
+// Firestore CRUD Operations for Company Expenses / Other Costs
+export async function syncExpenseToDb(expense: CompanyExpense): Promise<void> {
+  const path = `${COLLECTIONS.EXPENSES}/${expense.id}`;
+  try {
+    const safeData = JSON.parse(JSON.stringify(expense));
+    await setDoc(doc(db, COLLECTIONS.EXPENSES, expense.id), safeData, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteExpenseFromDb(expenseId: string): Promise<void> {
+  const path = `${COLLECTIONS.EXPENSES}/${expenseId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.EXPENSES, expenseId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -753,6 +822,26 @@ export function onPlatformAdminsChange(
     (err) => {
       onError?.(err);
       handleFirestoreError(err, OperationType.LIST, COLLECTIONS.PLATFORM_ADMINS);
+    }
+  );
+}
+
+export function onExpensesChange(
+  callback: (expenses: CompanyExpense[]) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.EXPENSES),
+    (snapshot) => {
+      const list: CompanyExpense[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as CompanyExpense);
+      });
+      callback(list);
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.EXPENSES);
     }
   );
 }

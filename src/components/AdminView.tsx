@@ -42,8 +42,9 @@ import {
   Coffee,
   Sun,
   Moon,
+  Receipt,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company } from '../types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company, CompanyExpense } from '../types';
 import {
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
@@ -61,6 +62,7 @@ import {
 } from '../utils';
 import MessagingCenter from './MessagingCenter';
 import ReportsCenter from './ReportsCenter';
+import ExpensesPanel from './ExpensesPanel';
 
 interface AdminViewProps {
   employees: Employee[];
@@ -148,6 +150,10 @@ interface AdminViewProps {
   currencyCode?: string;
   onAddBoss?: (email: string, name?: string, password?: string) => Promise<any> | void;
   onRemoveBoss?: (bossId: string) => Promise<any> | void;
+  expenses?: CompanyExpense[];
+  onAddExpense?: (expense: Omit<CompanyExpense, 'id' | 'companyId' | 'createdAt'>) => Promise<void> | void;
+  onUpdateExpense?: (expense: CompanyExpense) => Promise<void> | void;
+  onDeleteExpense?: (expenseId: string) => Promise<void> | void;
 }
 
 export default function AdminView({
@@ -182,12 +188,16 @@ export default function AdminView({
   onRemoveManager,
   onAddBoss,
   onRemoveBoss,
+  expenses = [],
+  onAddExpense,
+  onUpdateExpense,
+  onDeleteExpense,
 }: AdminViewProps) {
   const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
   const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
   const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
-  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'absences' | 'communications' | 'managers' | 'bosses' | 'reports'>('employees');
-  const [reportInitMode, setReportInitMode] = useState<'all' | 'single'>('all');
+  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'expenses' | 'absences' | 'communications' | 'managers' | 'bosses' | 'reports'>('employees');
+  const [reportInitMode, setReportInitMode] = useState<'all' | 'single' | 'expenses'>('all');
   const [reportInitEmployeeId, setReportInitEmployeeId] = useState<string | undefined>(undefined);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [targetCommsEmployeeId, setTargetCommsEmployeeId] = useState<string | undefined>(undefined);
@@ -444,8 +454,11 @@ export default function AdminView({
     validAdvances.forEach((ad) => {
       if (ad.date && ad.date.length >= 7) set.add(ad.date.slice(0, 7));
     });
+    expenses.forEach((ex) => {
+      if (ex.date && ex.date.length >= 7) set.add(ex.date.slice(0, 7));
+    });
     return Array.from(set).sort().reverse();
-  }, [currentMonthKey, validAttendances, validAdvances]);
+  }, [currentMonthKey, validAttendances, validAdvances, expenses]);
 
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     // Default to current month or latest available month
@@ -465,6 +478,16 @@ export default function AdminView({
     if (selectedMonth === 'all') return validAdvances;
     return validAdvances.filter((ad) => ad.date.startsWith(selectedMonth));
   }, [validAdvances, selectedMonth]);
+
+  const monthExpenses = useMemo(() => {
+    if (selectedMonth === 'all') return expenses;
+    return expenses.filter((ex) => ex.date?.startsWith(selectedMonth));
+  }, [expenses, selectedMonth]);
+
+  const totalOtherCosts = useMemo(
+    () => Math.round(monthExpenses.reduce((sum, ex) => sum + ex.amount, 0) * 100) / 100,
+    [monthExpenses]
+  );
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -964,27 +987,33 @@ export default function AdminView({
 
       {/* Office Overview KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 no-print" id="admin-kpis">
-        {/* KPI 1: Net Payroll */}
-        <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-md border border-slate-950 relative overflow-hidden">
+        {/* KPI 1: Combined Total Company Cost (Payroll + Other Costs) */}
+        <div
+          onClick={() => setActiveSubTab('expenses')}
+          className="bg-slate-900 text-white p-6 rounded-2xl shadow-md border border-slate-950 relative overflow-hidden cursor-pointer hover:border-teal-500/60 transition"
+          title="Click to manage Other Costs & Expenses"
+        >
           <div className="absolute right-0 bottom-0 translate-x-4 translate-y-4 opacity-10">
             <DollarSign className="w-36 h-36" />
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-              Total Company Payroll
+              Total Company Cost
             </span>
             <span className="text-[10px] font-bold text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
               {selectedMonth === 'all' ? 'All Time' : selectedMonth}
             </span>
           </div>
-          <div className="flex items-baseline gap-1 mt-2">
+          <div className="flex items-baseline gap-1.5 mt-2">
             <span className="text-3xl font-extrabold" id="total-payroll-liability">
-              {formatCurrency(totalOfficeNetLiability)}
+              {formatCurrency(totalOfficeNetLiability + totalOtherCosts)}
             </span>
-            <span className="text-slate-400 text-xs font-semibold">USD Net</span>
+            <span className="text-slate-400 text-xs font-semibold">{activeCurrencyCode}</span>
           </div>
-          <p className="text-xs text-slate-400 mt-2">
-            Gross: ${Math.round(totalOfficeGross * 100) / 100} | Advances: ${Math.round(totalOfficeApprovedAdvances * 100) / 100}
+          <p className="text-xs text-slate-300 mt-2">
+            Payroll: <span className="font-bold text-white">{formatCurrency(totalOfficeNetLiability)}</span>
+            {' · '}
+            Other Costs: <span className="font-bold text-teal-300">{formatCurrency(totalOtherCosts)}</span>
           </p>
         </div>
 
@@ -1160,6 +1189,18 @@ export default function AdminView({
               {pendingAdvancesCount}
             </span>
           )}
+        </button>
+        <button
+          type="button"
+          id="tab-other-costs"
+          onClick={() => setActiveSubTab('expenses')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'expenses'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-teal-600 text-teal-700'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Receipt className="w-4 h-4 text-teal-600" /> Other Costs ({monthExpenses.length})
         </button>
         <button
           type="button"
@@ -3881,6 +3922,25 @@ export default function AdminView({
         </div>
       )}
 
+      {/* Tab: Other Costs / Manager Expenses */}
+      {activeSubTab === 'expenses' && (
+        <ExpensesPanel
+          expenses={expenses}
+          currentUser={currentUser}
+          managers={managers}
+          bosses={bosses}
+          company={company}
+          currencySymbol={activeCurrencySymbol}
+          currencyCode={activeCurrencyCode}
+          selectedMonth={selectedMonth}
+          periodLabel={formatMonthDisplay(selectedMonth)}
+          totalPayrollCost={totalOfficeNetLiability}
+          onAddExpense={onAddExpense || (() => {})}
+          onUpdateExpense={onUpdateExpense || (() => {})}
+          onDeleteExpense={onDeleteExpense || (() => {})}
+        />
+      )}
+
       {/* Tab 6: Reports & Graphical Analytics Center */}
       {activeSubTab === 'reports' && (
         <div className="space-y-6" id="admin-reports-tab-content">
@@ -3888,6 +3948,7 @@ export default function AdminView({
             employees={employees}
             attendances={attendances}
             advances={advances}
+            expenses={expenses}
             managers={managers}
             bosses={bosses}
             company={company}
