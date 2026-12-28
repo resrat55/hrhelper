@@ -36,6 +36,7 @@ export interface PlatformAdmin {
   password?: string; // Set by the admin themselves on first login
   isPrimary?: boolean;
   needsPasswordSetup?: boolean; // True when added by email only
+  mustChangePasswordOnFirstLogin?: boolean; // True when authority assigned an initial password
   emailVerified?: boolean;
   emailVerifiedAt?: string;
   assignedAt: string;
@@ -49,6 +50,7 @@ export interface AssignedManager {
   password?: string;
   companyId?: string;
   companyUserId?: string;
+  mustChangePasswordOnFirstLogin?: boolean;
   emailVerified?: boolean;
   emailVerifiedAt?: string;
   assignedAt: string;
@@ -62,6 +64,7 @@ export interface AssignedBoss {
   password?: string;
   companyId?: string;
   companyUserId?: string;
+  mustChangePasswordOnFirstLogin?: boolean;
   emailVerified?: boolean;
   emailVerifiedAt?: string;
   assignedAt: string;
@@ -124,6 +127,7 @@ export interface Employee {
   createdAt: string;
   daysOff: string[]; // e.g. ["Saturday", "Sunday"]
   isApproved: boolean; // false for pending registrations
+  mustChangePasswordOnFirstLogin?: boolean;
   emailVerified?: boolean;
   emailVerifiedAt?: string;
   employeeType?: 'part-time' | 'full-time';

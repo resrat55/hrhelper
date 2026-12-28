@@ -142,7 +142,7 @@ interface AdminViewProps {
   onToggleEmployeeStatus?: (id: string, newStatus: 'active' | 'suspended') => void;
   onToggleAttendanceEditLock?: (id: string, unlocked?: boolean) => void;
   managers?: AssignedManager[];
-  onAssignManager?: (email: string, name?: string) => Promise<any> | void;
+  onAssignManager?: (email: string, name?: string, password?: string) => Promise<any> | void;
   onRemoveManager?: (managerId: string) => void;
   bosses?: AssignedBoss[];
   company?: Company;
@@ -211,6 +211,7 @@ export default function AdminView({
   // Manager Assignment State (Boss only)
   const [assignManagerEmail, setAssignManagerEmail] = useState('');
   const [assignManagerName, setAssignManagerName] = useState('');
+  const [assignManagerPassword, setAssignManagerPassword] = useState('');
   const [assignSuccessMsg, setAssignSuccessMsg] = useState('');
   const [assignErrorMsg, setAssignErrorMsg] = useState('');
   const [managerToRemoveId, setManagerToRemoveId] = useState<string>('');
@@ -223,7 +224,7 @@ export default function AdminView({
   const [assignBossErrorMsg, setAssignBossErrorMsg] = useState('');
   const [bossToRemoveId, setBossToRemoveId] = useState<string>('');
 
-  // Invitation / Set-Password Link state
+  // Reset Password Link state
   const [sendingInviteEmail, setSendingInviteEmail] = useState<string | null>(null);
   const [inviteToast, setInviteToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -234,12 +235,12 @@ export default function AdminView({
       const res = await onSendInvitationLink(targetEmail, undefined, displayName);
       setInviteToast({
         type: res.emailSent ? 'success' : 'error',
-        message: res.message || `Invitation link sent to ${targetEmail}.`,
+        message: res.message || `Password reset link sent to ${targetEmail}.`,
       });
     } catch (err: any) {
       setInviteToast({
         type: 'error',
-        message: err?.message || `Could not send invitation link to ${targetEmail}.`,
+        message: err?.message || `Could not send password reset link to ${targetEmail}.`,
       });
     } finally {
       setSendingInviteEmail(null);
@@ -721,11 +722,11 @@ export default function AdminView({
     const trimmedPassword = newEmpPassword.trim();
 
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setAddEmpErrorMsg('A valid work email address is required so we can send an invitation link.');
+      setAddEmpErrorMsg('A valid work email address is required to send the email verification link.');
       return;
     }
-    if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
-      setAddEmpErrorMsg('Initial password must be at least 6 characters (or leave blank to email a set-password link).');
+    if (trimmedPassword.length < 6) {
+      setAddEmpErrorMsg('Initial password is required and must be at least 6 characters.');
       return;
     }
 
@@ -1445,11 +1446,13 @@ export default function AdminView({
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password (Optional)</label>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password (Min 6 chars) *</label>
                           <input
                             type="password"
                             id="new-employee-password-input"
-                            placeholder="Leave blank to email set-password link"
+                            placeholder="Initial password (min 6 chars)"
+                            required
+                            minLength={6}
                             className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
                             value={newEmpPassword}
                             onChange={(e) => setNewEmpPassword(e.target.value)}
@@ -1933,10 +1936,10 @@ export default function AdminView({
                           disabled={sendingInviteEmail === focusedEmployee.email}
                           onClick={() => handleSendInviteLink(focusedEmployee.email, focusedEmployee.name)}
                           className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
-                          title={`Send set-password invitation link to ${focusedEmployee.email}`}
+                          title={`Send password reset link to ${focusedEmployee.email}`}
                         >
                           <Send className="w-3.5 h-3.5" />
-                          <span>{sendingInviteEmail === focusedEmployee.email ? 'Sending...' : 'Send Invite Link'}</span>
+                          <span>{sendingInviteEmail === focusedEmployee.email ? 'Sending...' : 'Send Reset Link'}</span>
                         </button>
                       )}
                       {/* Suspend / Reactivate Action Toggle */}
@@ -4081,7 +4084,7 @@ export default function AdminView({
               </div>
               <div>
                 <h4 className="font-extrabold text-slate-900 text-sm">Appoint New Operations Manager</h4>
-                <p className="text-xs text-slate-500">Authorize an email address with Manager-level administrative privileges.</p>
+                <p className="text-xs text-slate-500">Set an initial password. A Firebase email verification link will be sent to the manager&apos;s email address.</p>
               </div>
             </div>
 
@@ -4107,9 +4110,14 @@ export default function AdminView({
 
                 const trimmedEmail = assignManagerEmail.trim().toLowerCase();
                 const trimmedName = assignManagerName.trim();
+                const trimmedPassword = assignManagerPassword.trim();
 
                 if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
                   setAssignErrorMsg('Please enter a valid manager email address.');
+                  return;
+                }
+                if (trimmedPassword.length < 6) {
+                  setAssignErrorMsg('Initial password is required and must be at least 6 characters.');
                   return;
                 }
                 if (currentUser?.email && trimmedEmail === currentUser.email.toLowerCase()) {
@@ -4123,12 +4131,17 @@ export default function AdminView({
 
                 if (onAssignManager) {
                   try {
-                    const res: any = await onAssignManager(trimmedEmail, trimmedName || undefined);
+                    const res: any = await onAssignManager(
+                      trimmedEmail,
+                      trimmedName || undefined,
+                      trimmedPassword
+                    );
                     setAssignSuccessMsg(
-                      res?.message || `Appointed ${trimmedName || trimmedEmail} and sent a verification email.`
+                      res?.message || `Appointed ${trimmedName || trimmedEmail} and sent verification email.`
                     );
                     setAssignManagerEmail('');
                     setAssignManagerName('');
+                    setAssignManagerPassword('');
                     setTimeout(() => setAssignSuccessMsg(''), 6000);
                   } catch (err: any) {
                     setAssignErrorMsg(err?.message || 'Failed to appoint manager.');
@@ -4137,7 +4150,7 @@ export default function AdminView({
               }}
               className="grid grid-cols-1 md:grid-cols-12 gap-3.5"
             >
-              <div className="md:col-span-5">
+              <div className="md:col-span-4">
                 <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Manager Email Address <span className="text-rose-500">*</span>
                 </label>
@@ -4154,7 +4167,7 @@ export default function AdminView({
                 </div>
               </div>
 
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
                 <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Full Name / Title <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
@@ -4162,18 +4175,33 @@ export default function AdminView({
                   type="text"
                   value={assignManagerName}
                   onChange={(e) => setAssignManagerName(e.target.value)}
-                  placeholder="e.g. Samantha Vance (Floor Lead)"
+                  placeholder="e.g. Samantha Vance"
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
                 />
               </div>
 
-              <div className="md:col-span-3 flex items-end">
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Initial Password <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={assignManagerPassword}
+                  onChange={(e) => setAssignManagerPassword(e.target.value)}
+                  placeholder="Initial password (min 6 chars)"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                />
+              </div>
+
+              <div className="md:col-span-2 flex items-end">
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm hover:shadow transition cursor-pointer"
+                  className="w-full py-2.5 px-3 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm hover:shadow transition cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Appoint Manager</span>
+                  <span>Appoint</span>
                 </button>
               </div>
             </form>
@@ -4297,10 +4325,10 @@ export default function AdminView({
                                   disabled={sendingInviteEmail === mgr.email}
                                   onClick={() => handleSendInviteLink(mgr.email, mgr.name)}
                                   className="px-3 py-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 border border-indigo-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                                  title={`Send set-password invitation link to ${mgr.email}`}
+                                  title={`Send password reset link to ${mgr.email}`}
                                 >
                                   <Send className="w-3.5 h-3.5" />
-                                  <span>{sendingInviteEmail === mgr.email ? 'Sending...' : 'Send Invite Link'}</span>
+                                  <span>{sendingInviteEmail === mgr.email ? 'Sending...' : 'Send Reset Link'}</span>
                                 </button>
                               )}
                               <button
@@ -4383,8 +4411,8 @@ export default function AdminView({
                   setAssignBossErrorMsg('Please enter a valid email address.');
                   return;
                 }
-                if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
-                  setAssignBossErrorMsg('Initial password must be at least 6 characters (or leave blank to email a set-password link).');
+                if (trimmedPassword.length < 6) {
+                  setAssignBossErrorMsg('Initial password is required and must be at least 6 characters.');
                   return;
                 }
 
@@ -4442,13 +4470,15 @@ export default function AdminView({
 
               <div className="md:col-span-3">
                 <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Initial Password <span className="text-slate-400 font-normal">(Optional)</span>
+                  Initial Password <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="password"
+                  required
+                  minLength={6}
                   value={assignBossPassword}
                   onChange={(e) => setAssignBossPassword(e.target.value)}
-                  placeholder="Blank = email set-password link"
+                  placeholder="Initial password (min 6 chars)"
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
                 />
               </div>
@@ -4593,10 +4623,10 @@ export default function AdminView({
                                     disabled={sendingInviteEmail === boss.email}
                                     onClick={() => handleSendInviteLink(boss.email, boss.name)}
                                     className="px-3 py-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 border border-indigo-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                                    title={`Send set-password invitation link to ${boss.email}`}
+                                    title={`Send password reset link to ${boss.email}`}
                                   >
                                     <Send className="w-3.5 h-3.5" />
-                                    <span>{sendingInviteEmail === boss.email ? 'Sending...' : 'Send Invite Link'}</span>
+                                    <span>{sendingInviteEmail === boss.email ? 'Sending...' : 'Send Reset Link'}</span>
                                   </button>
                                 )}
                                 <button

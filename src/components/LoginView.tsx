@@ -53,7 +53,6 @@ interface LoginViewProps {
     companyUserId?: string
   ) => void;
   onOpenCompanyRegister?: () => void;
-  onSetPlatformAdminPassword?: (adminId: string, email: string, newPassword: string) => Promise<void>;
 }
 
 export default function LoginView({
@@ -68,7 +67,6 @@ export default function LoginView({
   onLogin,
   onRegister,
   onOpenCompanyRegister,
-  onSetPlatformAdminPassword,
 }: LoginViewProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
 
@@ -86,12 +84,6 @@ export default function LoginView({
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regCompanyUserId, setRegCompanyUserId] = useState('');
-
-  // First-time password setup state for email-added Platform Admins
-  const [pendingAdminSetup, setPendingAdminSetup] = useState<PlatformAdmin | null>(null);
-  const [newAdminPass, setNewAdminPass] = useState('');
-  const [confirmAdminPass, setConfirmAdminPass] = useState('');
-  const [adminSetupError, setAdminSetupError] = useState<string | null>(null);
 
   // Forgot password state
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -290,14 +282,7 @@ export default function LoginView({
       return;
     }
 
-    // Check if email belongs to a delegated Platform Admin who may still need to set a password
-    const matchedDelegatedAdmin = platformAdmins.find(
-      (a) =>
-        a.email.toLowerCase().trim() === trimmedEmail &&
-        (a.needsPasswordSetup || !a.password)
-    );
-
-    // Try Firebase Authentication FIRST so invited users who already set a password via email link sign in directly
+    // Try Firebase Authentication directly
     try {
       const fbUser = await signInWithFirebaseEmail(trimmedEmail, password);
 
@@ -331,19 +316,6 @@ export default function LoginView({
     } catch (firebaseErr: any) {
       const errCode = firebaseErr?.code || '';
       const errMsg = firebaseErr?.message || '';
-
-      // If invited Platform Admin hasn't completed password setup yet, guide them to set their password
-      if (
-        matchedDelegatedAdmin &&
-        (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential' || errCode === 'auth/wrong-password')
-      ) {
-        setIsSubmitting(false);
-        setPendingAdminSetup(matchedDelegatedAdmin);
-        setNewAdminPass(password && password.length >= 6 ? password : '');
-        setConfirmAdminPass('');
-        setAdminSetupError(null);
-        return;
-      }
 
       // Check pre-seeded / local accounts if user is not in Firebase Auth yet
       if (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential') {
@@ -421,104 +393,6 @@ export default function LoginView({
         setIsSubmitting(false);
         return;
       }
-    }
-  };
-
-  // First-time password setup handler for delegated Platform Admins (requires verified email)
-  const handlePlatformAdminPasswordSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pendingAdminSetup) return;
-    setAdminSetupError(null);
-
-    if (newAdminPass.length < 6) {
-      setAdminSetupError('Password must be at least 6 characters long.');
-      return;
-    }
-    if (newAdminPass !== confirmAdminPass) {
-      setAdminSetupError('Passwords do not match.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const targetEmail = pendingAdminSetup.email.trim().toLowerCase();
-      const targetName = pendingAdminSetup.name || 'Platform Admin';
-      let fbUser: FirebaseUser | null = null;
-      let emailSent = false;
-
-      try {
-        const res = await signUpWithFirebaseEmail(targetEmail, newAdminPass, targetName);
-        fbUser = res.user;
-        emailSent = res.emailSent;
-      } catch (fbErr: any) {
-        const code = fbErr?.code || '';
-        if (code === 'auth/email-already-in-use') {
-          try {
-            fbUser = await signInWithFirebaseEmail(targetEmail, newAdminPass);
-          } catch {
-            setAdminSetupError(
-              'This email already exists in authentication with another password. Use "Sign in with Google" or "Forgot Password" to verify ownership.'
-            );
-            setIsSubmitting(false);
-            return;
-          }
-        } else if (code === 'auth/operation-not-allowed') {
-          setAdminSetupError(
-            'Email/Password sign-in is disabled in Firebase Console. Enable it to verify your email, or use "Sign in with Google".'
-          );
-          setIsSubmitting(false);
-          return;
-        } else {
-          setAdminSetupError(fbErr?.message || 'Failed to verify admin email. Please try again.');
-          setIsSubmitting(false);
-          return;
-        }
-      }
-
-      if (onSetPlatformAdminPassword) {
-        await onSetPlatformAdminPassword(pendingAdminSetup.id, targetEmail, newAdminPass);
-      }
-
-      if (fbUser && fbUser.emailVerified) {
-        onLogin({
-          id: fbUser.uid || pendingAdminSetup.id,
-          name: targetName,
-          email: targetEmail,
-          role: 'platform_admin',
-          emailVerified: true,
-        });
-        return;
-      }
-
-      // Send verification link if not sent yet and hold at verification screen
-      if (fbUser && !emailSent) {
-        try {
-          await sendFirebaseEmailVerification(fbUser);
-          emailSent = true;
-        } catch {
-          // handled by UI resend button
-        }
-      }
-
-      setPendingAdminSetup(null);
-      if (fbUser) {
-        setEmail(targetEmail);
-        setUnverifiedAccount({
-          email: targetEmail,
-          firebaseUser: fbUser,
-          name: targetName,
-        });
-        setVerificationFeedback({
-          type: 'info',
-          msg: emailSent
-            ? `Password saved! A verification link has been sent to ${targetEmail}. Verify your email to enter.`
-            : `Password saved! Please verify ${targetEmail} before signing in.`,
-        });
-      }
-    } catch (err: any) {
-      setAdminSetupError(err?.message || 'Failed to save password. Please try again.');
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -853,79 +727,8 @@ export default function LoginView({
             )}
           </div>
         )}
-        {/* VIEW 0: FIRST-TIME PASSWORD SETUP FOR EMAIL-ADDED PLATFORM ADMIN */}
-        {pendingAdminSetup ? (
-          <div className="p-6 sm:p-8" id="platform-admin-setup-screen">
-            <div className="text-center mb-6">
-              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 shadow-xs mb-3">
-                <KeyRound className="w-7 h-7" />
-              </div>
-              <h2 className="text-xl font-extrabold text-slate-900">
-                Set Your Admin Password
-              </h2>
-              <p className="text-xs text-slate-500 font-medium mt-1">
-                Your email has been authorized as a Platform Admin. Choose a password to complete setup and sign in.
-              </p>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-5 text-center">
-              <span className="text-[11px] font-bold text-slate-500 block">Authorized Email</span>
-              <span className="text-xs font-mono font-bold text-slate-900 break-all">{pendingAdminSetup.email}</span>
-            </div>
-
-            {adminSetupError && (
-              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{adminSetupError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handlePlatformAdminPasswordSetup} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  New Password <span className="text-slate-400 font-normal">(Min 6 chars)</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newAdminPass}
-                  onChange={(e) => setNewAdminPass(e.target.value)}
-                  placeholder="Enter your password"
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium focus:bg-white focus:ring-2 focus:ring-slate-900 outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Confirm Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmAdminPass}
-                  onChange={(e) => setConfirmAdminPass(e.target.value)}
-                  placeholder="Re-enter your password"
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium focus:bg-white focus:ring-2 focus:ring-slate-900 outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full py-3 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                {isSubmitting ? 'Saving Password...' : 'Save Password & Enter Admin Portal'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingAdminSetup(null)}
-                className="w-full py-2 text-slate-500 hover:text-slate-800 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
-              </button>
-            </form>
-          </div>
-        ) : unverifiedAccount ? (
+        {/* VIEW 1: EMAIL VERIFICATION REQUIRED */}
+        {unverifiedAccount ? (
           <div className="p-6 sm:p-8" id="unverified-email-screen">
             <div className="text-center mb-6">
               <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 shadow-xs mb-3">
