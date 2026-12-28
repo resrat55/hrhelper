@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -566,6 +566,132 @@ export async function signUpWithFirebaseEmail(
   return { user: cred.user, emailSent };
 }
 
+function getProvisioningAuth() {
+  const existing = getApps().find((a) => a.name === 'provisioning');
+  const secApp = existing || initializeApp(firebaseConfig, 'provisioning');
+  return getAuth(secApp);
+}
+
+function generateTempAuthPassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$';
+  let out = 'Tmp#';
+  const buf = new Uint32Array(12);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length; i++) {
+      out += chars[buf[i] % chars.length];
+    }
+  } else {
+    for (let i = 0; i < 12; i++) {
+      out += chars[Math.floor(Math.random() * chars.length)];
+    }
+  }
+  return out;
+}
+
+export interface ProvisionVerificationResult {
+  status: 'sent' | 'already_verified' | 'already_exists' | 'disabled' | 'failed';
+  emailSent: boolean;
+  message: string;
+}
+
+/**
+ * Provisions a newly assigned user into a secondary Firebase Auth instance and dispatches
+ * a real email verification link WITHOUT affecting the currently logged-in admin's session.
+ */
+export async function provisionAndSendVerificationEmail(
+  email: string,
+  password?: string,
+  displayName?: string
+): Promise<ProvisionVerificationResult> {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return {
+      status: 'failed',
+      emailSent: false,
+      message: 'A valid email address is required to send verification.',
+    };
+  }
+
+  const provAuth = getProvisioningAuth();
+  const initialPass = password && password.length >= 6 ? password : generateTempAuthPassword();
+
+  try {
+    const cred = await createUserWithEmailAndPassword(provAuth, cleanEmail, initialPass);
+    if (displayName && cred.user) {
+      try {
+        await updateProfile(cred.user, { displayName });
+      } catch {
+        // non-fatal
+      }
+    }
+    let emailSent = false;
+    try {
+      await sendEmailVerification(cred.user);
+      emailSent = true;
+    } catch (sendErr: any) {
+      console.warn('Secondary sendEmailVerification notice:', sendErr?.message || sendErr);
+    }
+    await firebaseSignOut(provAuth).catch(() => {});
+    return emailSent
+      ? {
+          status: 'sent',
+          emailSent: true,
+          message: `Verification email sent to ${cleanEmail}. They must verify their email before signing in.`,
+        }
+      : {
+          status: 'failed',
+          emailSent: false,
+          message: `Account created for ${cleanEmail}, but the verification email could not be sent right now. They will be prompted to verify on first sign-in.`,
+        };
+  } catch (err: any) {
+    const code = err?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      if (password && password.length >= 6) {
+        try {
+          const existing = await signInWithEmailAndPassword(provAuth, cleanEmail, password);
+          if (existing.user.emailVerified) {
+            await firebaseSignOut(provAuth).catch(() => {});
+            return {
+              status: 'already_verified',
+              emailSent: false,
+              message: `${cleanEmail} is already verified.`,
+            };
+          }
+          await sendEmailVerification(existing.user);
+          await firebaseSignOut(provAuth).catch(() => {});
+          return {
+            status: 'sent',
+            emailSent: true,
+            message: `Verification email resent to ${cleanEmail}.`,
+          };
+        } catch {
+          await firebaseSignOut(provAuth).catch(() => {});
+        }
+      }
+      return {
+        status: 'already_exists',
+        emailSent: false,
+        message: `${cleanEmail} already exists in authentication. They will be required to verify their email on sign-in.`,
+      };
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        status: 'disabled',
+        emailSent: false,
+        message:
+          'Email/Password sign-up is disabled in Firebase Console. Enable it to send email verification links automatically; users can still verify via Google sign-in.',
+      };
+    }
+    await firebaseSignOut(provAuth).catch(() => {});
+    return {
+      status: 'failed',
+      emailSent: false,
+      message: err?.message || `Could not send verification email to ${cleanEmail}.`,
+    };
+  }
+}
+
 export async function signInWithFirebaseEmail(
   email: string,
   pass: string
@@ -587,7 +713,29 @@ export async function reloadFirebaseUser(user?: User): Promise<User | null> {
   const targetUser = user || auth.currentUser;
   if (!targetUser) return null;
   await reload(targetUser);
+  if (targetUser.emailVerified) {
+    // Refresh cached JWT so Firestore rules receive email_verified == true immediately
+    await targetUser.getIdToken(true);
+  }
   return targetUser;
+}
+
+export async function refreshVerifiedAuthSession(
+  expectedEmail: string
+): Promise<{ verified: boolean; user: User | null }> {
+  const current = auth.currentUser;
+  if (!current || !current.email) {
+    return { verified: false, user: null };
+  }
+  if (current.email.toLowerCase() !== expectedEmail.trim().toLowerCase()) {
+    return { verified: false, user: current };
+  }
+  await reload(current);
+  if (current.emailVerified) {
+    await current.getIdToken(true);
+    return { verified: true, user: current };
+  }
+  return { verified: false, user: current };
 }
 
 export async function sendFirebasePasswordReset(email: string): Promise<void> {

@@ -20,6 +20,9 @@
         "status": { "type": "string", "enum": ["pending", "approved", "suspended"] },
         "ownerEmail": { "type": "string", "maxLength": 120 },
         "ownerName": { "type": "string", "maxLength": 100 },
+        "ownerEmailVerified": { "type": "boolean" },
+        "emailVerifiedAt": { "type": "string", "maxLength": 50 },
+        "ownerAuthUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "maxLength": 50 },
         "approvedAt": { "type": "string", "maxLength": 50 },
         "approvedBy": { "type": "string", "maxLength": 120 }
@@ -37,6 +40,8 @@
         "password": { "type": "string", "maxLength": 120 },
         "isPrimary": { "type": "boolean" },
         "needsPasswordSetup": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "emailVerifiedAt": { "type": "string", "maxLength": 50 },
         "assignedAt": { "type": "string", "maxLength": 50 },
         "assignedBy": { "type": "string", "maxLength": 120 }
       },
@@ -59,6 +64,8 @@
         "fixedSalary": { "type": "number" },
         "employeeType": { "type": "string", "enum": ["part-time", "full-time"] },
         "isApproved": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "emailVerifiedAt": { "type": "string", "maxLength": 50 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "dutyStartTime": { "type": "string", "maxLength": 10 },
         "dutyEndTime": { "type": "string", "maxLength": 10 },
@@ -150,6 +157,8 @@
         "email": { "type": "string", "maxLength": 120 },
         "name": { "type": "string", "maxLength": 100 },
         "password": { "type": "string", "maxLength": 120 },
+        "emailVerified": { "type": "boolean" },
+        "emailVerifiedAt": { "type": "string", "maxLength": 50 },
         "assignedAt": { "type": "string", "maxLength": 50 },
         "assignedBy": { "type": "string", "maxLength": 120 }
       },
@@ -166,6 +175,8 @@
         "email": { "type": "string", "maxLength": 120 },
         "name": { "type": "string", "maxLength": 100 },
         "password": { "type": "string", "maxLength": 120 },
+        "emailVerified": { "type": "boolean" },
+        "emailVerifiedAt": { "type": "string", "maxLength": 50 },
         "assignedAt": { "type": "string", "maxLength": 50 },
         "assignedBy": { "type": "string", "maxLength": 120 },
         "isPrimary": { "type": "boolean" }

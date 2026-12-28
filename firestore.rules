@@ -43,7 +43,22 @@ service cloud.firestore {
         && incoming().currencyCode.size() <= 10
         && incoming().currencySymbol is string
         && incoming().currencySymbol.size() <= 10
-        && incoming().status in ['pending', 'approved', 'suspended'];
+        && incoming().ownerEmail is string
+        && incoming().ownerEmail.size() > 0
+        && incoming().ownerEmail.size() <= 120
+        && incoming().status in ['pending', 'approved', 'suspended']
+        && (
+          incoming().status != 'pending'
+          || (
+            incoming().ownerEmailVerified == true
+            && incoming().emailVerifiedAt is string
+            && incoming().emailVerifiedAt.size() <= 50
+            && request.auth != null
+            && request.auth.token.email_verified == true
+            && request.auth.token.email.lower() == incoming().ownerEmail.lower()
+            && incoming().ownerAuthUid == request.auth.uid
+          )
+        );
       allow update: if isValidId(companyId)
         && incoming().id == companyId
         && incoming().companyIdPrefix == resource.data.companyIdPrefix

@@ -84,6 +84,7 @@ import {
   auth,
   onAuthStateChanged,
   requestPasswordResetLink,
+  provisionAndSendVerificationEmail,
 } from './firebase';
 import {
   fetchHealth,
@@ -137,7 +138,7 @@ export const deduplicateBosses = (list: AssignedBoss[]): AssignedBoss[] => {
     if (!b || !b.email) continue;
     const key = `${b.companyId || 'default'}::${b.email.toLowerCase().trim()}`;
     const existing = map.get(key);
-    if (!existing || (b.password && !existing.password) || b.isPrimary) {
+    if (!existing || (b.password && !existing.password)) {
       map.set(key, b);
     }
   }
@@ -695,8 +696,8 @@ export default function App() {
   }, [employees, attendances, advances]);
 
   // --- ACTIONS ---
-  // 1. Add Employee
-  const handleAddEmployee = (
+  // 1. Add Employee (with mandatory email verification dispatch)
+  const handleAddEmployee = async (
     name: string,
     hourlyRate: number,
     nightBonus: number,
@@ -714,18 +715,29 @@ export default function App() {
     breakEndTime?: string
   ) => {
     const safeName = name?.trim() || 'Staff Member';
+    const trimmedEmail = (email || '').trim().toLowerCase();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      throw new Error('A valid work email address is required to verify the new employee.');
+    }
+    const safePassword = (password || '').trim();
+    if (safePassword.length < 6) {
+      throw new Error('Initial password must be at least 6 characters long.');
+    }
     const isFull = employeeType === 'full-time';
     const safeDesignation = designation?.trim() || (isFull ? 'Full-Time Staff' : 'Part-Time Staff');
     const computedAssignedShift = assignedShiftType || detectShiftType(dutyStartTime || '09:00', dutyEndTime || '18:00');
-    
+
+    const provResult = await provisionAndSendVerificationEmail(trimmedEmail, safePassword, safeName);
+    const alreadyVerified = provResult.status === 'already_verified';
+
     const newEmp: Employee = {
       id: `emp-${Date.now()}`,
       companyId: authUser?.companyId,
       companyUserId: authUser?.companyUserId,
       name: safeName,
       designation: safeDesignation,
-      email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
-      password: password || 'password123',
+      email: trimmedEmail,
+      password: safePassword,
       hourlyRate,
       nightBonus,
       warnings: ['Welcome to your personal workspace!'],
@@ -733,6 +745,8 @@ export default function App() {
       createdAt: new Date().toISOString().split('T')[0],
       daysOff,
       isApproved: true,
+      emailVerified: alreadyVerified,
+      ...(alreadyVerified ? { emailVerifiedAt: new Date().toISOString() } : {}),
       employeeType,
       fixedSalary: isFull ? fixedSalary : 0,
       dutyStartTime: dutyStartTime || '09:00',
@@ -743,8 +757,9 @@ export default function App() {
       assignedShiftType: computedAssignedShift,
     };
     setEmployees((prev) => [...prev, newEmp]);
-    syncEmployeeToDb(newEmp).catch(console.error);
+    await syncEmployeeToDb(newEmp).catch(console.error);
     if (!selectedEmployeeId) setSelectedEmployeeId(newEmp.id);
+    return provResult;
   };
 
   // 1b. Register Employee (Pending Request scoped to specific companyId)
@@ -765,8 +780,8 @@ export default function App() {
       companyUserId: targetCompanyUid,
       name: safeName,
       designation: '',
-      email: email || `${safeName.toLowerCase().replace(/\s+/g, '')}@company.com`,
-      password: password || 'password123',
+      email: (email || '').trim().toLowerCase(),
+      password: password || '',
       hourlyRate: 0,
       nightBonus: 0,
       warnings: ['Your account has been registered. Please wait for your company Manager to approve.'],
@@ -774,6 +789,7 @@ export default function App() {
       createdAt: new Date().toISOString().split('T')[0],
       daysOff: ['Saturday', 'Sunday'],
       isApproved: false,
+      emailVerified: false,
       employeeType: 'part-time',
       fixedSalary: 0,
       dutyStartTime: '09:00',
@@ -1518,48 +1534,64 @@ export default function App() {
   };
 
   // 14. Manager Assignment & Revocation: Company Boss ONLY (scoped to companyId)
-  const handleAssignManager = (email: string, name?: string) => {
+  const handleAssignManager = async (email: string, name?: string) => {
     if (authUser?.role !== 'boss') {
-      console.warn('Unauthorized: Only the company owner/boss can appoint operations managers.');
-      return;
+      throw new Error('Unauthorized: Only a company owner/boss can appoint operations managers.');
     }
     const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail) return;
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      throw new Error('A valid manager email address is required.');
+    }
     const sameCompanyManagers = managers.filter((m) =>
       authUser.companyId ? m.companyId === authUser.companyId : !m.companyId
     );
-    if (sameCompanyManagers.some((m) => m.email.toLowerCase().trim() === trimmedEmail)) return;
+    if (sameCompanyManagers.some((m) => m.email.toLowerCase().trim() === trimmedEmail)) {
+      throw new Error(`Manager with email "${trimmedEmail}" is already appointed.`);
+    }
+
+    const safeName = name?.trim() || 'Operations Manager';
+    const provResult = await provisionAndSendVerificationEmail(trimmedEmail, undefined, safeName);
+    const alreadyVerified = provResult.status === 'already_verified';
 
     const newManager: AssignedManager = {
       id: `mgr-${Date.now()}`,
       companyId: authUser.companyId,
       companyUserId: authUser.companyUserId,
       email: trimmedEmail,
-      name: name?.trim() || 'Operations Manager',
+      name: safeName,
+      emailVerified: alreadyVerified,
+      ...(alreadyVerified ? { emailVerifiedAt: new Date().toISOString() } : {}),
       assignedAt: new Date().toISOString(),
       assignedBy: authUser?.email || 'Company Owner',
     };
 
     setManagers((prev) => deduplicateManagers([...prev, newManager]));
-    syncManagerToDb(newManager).catch(console.error);
+    await syncManagerToDb(newManager).catch(console.error);
+    return provResult;
   };
 
   const handleRemoveManager = (managerId: string) => {
     if (authUser?.role !== 'boss') {
-      console.warn('Unauthorized: Only the company owner/boss can remove operations managers.');
+      console.warn('Unauthorized: Only a company owner/boss can remove operations managers.');
       return;
     }
     setManagers((prev) => prev.filter((m) => m.id !== managerId));
     deleteManagerFromDb(managerId).catch(console.error);
   };
 
-  // 14b. Boss Management: Company Boss can add and remove co-bosses within their OWN company
+  // 14b. Boss Management: ALL owners/bosses are equal & removable (no permanent primary owner)
   const handleAddBoss = async (email: string, name?: string, password?: string) => {
     if (authUser?.role !== 'boss') {
       throw new Error('Unauthorized: Only a Company Owner/Boss can appoint additional bosses.');
     }
     const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail) throw new Error('Email address is required.');
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      throw new Error('A valid email address is required.');
+    }
+    const safePassword = (password || '').trim();
+    if (safePassword.length < 6) {
+      throw new Error('Initial password must be at least 6 characters long.');
+    }
 
     const sameCompanyBosses = bosses.filter((b) =>
       authUser.companyId ? b.companyId === authUser.companyId : !b.companyId
@@ -1568,13 +1600,19 @@ export default function App() {
       throw new Error(`An executive boss with email "${trimmedEmail}" is already registered in your company.`);
     }
 
+    const safeName = name?.trim() || 'Executive Boss';
+    const provResult = await provisionAndSendVerificationEmail(trimmedEmail, safePassword, safeName);
+    const alreadyVerified = provResult.status === 'already_verified';
+
     const newBoss: AssignedBoss = {
       id: `boss-${Date.now()}`,
       companyId: authUser.companyId,
       companyUserId: authUser.companyUserId,
       email: trimmedEmail,
-      name: name?.trim() || 'Executive Boss',
-      password: password?.trim() || 'password123',
+      name: safeName,
+      password: safePassword,
+      emailVerified: alreadyVerified,
+      ...(alreadyVerified ? { emailVerifiedAt: new Date().toISOString() } : {}),
       assignedAt: new Date().toISOString(),
       assignedBy: authUser.name || authUser.email || 'Company Owner',
       isPrimary: false,
@@ -1583,6 +1621,7 @@ export default function App() {
     await createBossViaApi(newBoss).catch(() => {});
     await syncBossToDb(newBoss);
     setBosses((prev) => deduplicateBosses([...prev, newBoss]));
+    return provResult;
   };
 
   const handleRemoveBoss = async (bossId: string) => {
@@ -1592,20 +1631,19 @@ export default function App() {
     const target = bosses.find((b) => b.id === bossId);
     if (!target) return;
 
-    if (target.isPrimary) {
-      throw new Error('The primary company owner cannot be removed.');
-    }
-
-    const sameCompanyBosses = bosses.filter((b) =>
-      authUser.companyId ? b.companyId === authUser.companyId : !b.companyId
-    );
-    if (sameCompanyBosses.length <= 1) {
-      throw new Error('At least one executive boss account must remain for this company.');
-    }
-
     await deleteBossViaApi(bossId).catch(() => {});
     await deleteBossFromDb(bossId);
     setBosses((prev) => prev.filter((b) => b.id !== bossId));
+
+    // If removing self, sign out cleanly
+    if (
+      authUser.id === bossId ||
+      authUser.email.toLowerCase() === target.email.toLowerCase()
+    ) {
+      await logOutFirebase().catch(() => {});
+      setAuthUser(null);
+      setAuthScreen('login');
+    }
   };
 
   // 14c. Multi-Tenant Company Lifecycle Handlers (Owner Registration & Platform Admin Controls)
@@ -1614,6 +1652,13 @@ export default function App() {
     ownerPassword: string,
     initialStatus: 'pending' | 'approved' = 'pending'
   ): Promise<Company> => {
+    if (
+      initialStatus === 'pending' &&
+      (!companyData.ownerEmailVerified || !companyData.emailVerifiedAt || !companyData.ownerAuthUid)
+    ) {
+      throw new Error('Please verify your official email address before creating a new company.');
+    }
+
     const duplicate = companies.some(
       (c) => c.companyUserId.toUpperCase() === companyData.companyUserId.toUpperCase()
     );
@@ -1623,9 +1668,28 @@ export default function App() {
 
     const nowIso = new Date().toISOString();
     const companyId = `cmp-${Date.now()}`;
+    const ownerEmailClean = companyData.ownerEmail.toLowerCase().trim();
+
+    // If a Platform Admin adds a company directly, send a verification email to the new owner
+    let ownerVerified = Boolean(companyData.ownerEmailVerified);
+    let ownerVerifiedAt = companyData.emailVerifiedAt;
+    if (initialStatus === 'approved' && !ownerVerified) {
+      const prov = await provisionAndSendVerificationEmail(
+        ownerEmailClean,
+        ownerPassword,
+        companyData.ownerName
+      );
+      if (prov.status === 'already_verified') {
+        ownerVerified = true;
+        ownerVerifiedAt = nowIso;
+      }
+    }
+
     const newCompany: Company = {
       ...companyData,
       id: companyId,
+      ownerEmailVerified: ownerVerified,
+      ...(ownerVerifiedAt ? { emailVerifiedAt: ownerVerifiedAt } : {}),
       status: initialStatus,
       createdAt: nowIso,
       ...(initialStatus === 'approved'
@@ -1637,12 +1701,14 @@ export default function App() {
       id: `boss-${Date.now()}`,
       companyId,
       companyUserId: newCompany.companyUserId,
-      email: newCompany.ownerEmail.toLowerCase().trim(),
+      email: ownerEmailClean,
       name: newCompany.ownerName,
       password: ownerPassword,
+      emailVerified: ownerVerified,
+      ...(ownerVerifiedAt ? { emailVerifiedAt: ownerVerifiedAt } : {}),
       assignedAt: nowIso,
       assignedBy: initialStatus === 'approved' ? (authUser?.email || 'Platform Admin') : 'Company Registration',
-      isPrimary: true,
+      isPrimary: false,
     };
 
     await syncCompanyToDb(newCompany);
@@ -1688,29 +1754,36 @@ export default function App() {
     setBosses((prev) => prev.filter((b) => b.companyId !== companyId));
   };
 
-  // 14d. Platform Admin Management (Add/Remove by email only; first-login password setup)
+  // 14d. Platform Admin Management (Add/Remove by email with email verification; first-login password setup)
   const handleAddPlatformAdmin = async (email: string, name?: string) => {
     if (authUser?.role !== 'platform_admin') {
       throw new Error('Unauthorized: Only a Platform Admin can add platform admins.');
     }
     const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       throw new Error('A valid email address is required.');
     }
     if (platformAdmins.some((a) => a.email.toLowerCase() === trimmedEmail)) {
       throw new Error(`${trimmedEmail} is already authorized as a Platform Admin.`);
     }
+    const safeName = name?.trim() || 'Platform Admin';
+    const provResult = await provisionAndSendVerificationEmail(trimmedEmail, undefined, safeName);
+    const alreadyVerified = provResult.status === 'already_verified';
+
     const newAdmin: PlatformAdmin = {
       id: `padmin-${Date.now()}`,
       email: trimmedEmail,
-      name: name?.trim() || 'Platform Admin',
+      name: safeName,
       isPrimary: false,
       needsPasswordSetup: true,
+      emailVerified: alreadyVerified,
+      ...(alreadyVerified ? { emailVerifiedAt: new Date().toISOString() } : {}),
       assignedAt: new Date().toISOString(),
       assignedBy: authUser.email,
     };
     await syncPlatformAdminToDb(newAdmin);
     setPlatformAdmins((prev) => deduplicatePlatformAdmins([...prev, newAdmin]));
+    return provResult;
   };
 
   const handleRemovePlatformAdmin = async (adminId: string) => {
@@ -1734,28 +1807,34 @@ export default function App() {
   const handleSetupInitialPlatformAdmin = async (
     email: string,
     name: string,
-    newPassword: string
+    newPassword: string,
+    verified: boolean = false
   ) => {
     const trimmedEmail = email.trim().toLowerCase();
+    const nowIso = new Date().toISOString();
     const newAdmin: PlatformAdmin = {
       id: `padmin-${Date.now()}`,
       email: trimmedEmail,
       name: name.trim() || 'Platform Administrator',
       password: newPassword,
-      isPrimary: true,
+      isPrimary: false,
       needsPasswordSetup: false,
-      assignedAt: new Date().toISOString(),
+      emailVerified: verified,
+      ...(verified ? { emailVerifiedAt: nowIso } : {}),
+      assignedAt: nowIso,
       assignedBy: 'Initial Setup',
     };
     await syncPlatformAdminToDb(newAdmin);
     setPlatformAdmins([newAdmin]);
-    setAuthUser({
-      id: newAdmin.id,
-      name: newAdmin.name || 'Platform Administrator',
-      email: newAdmin.email,
-      role: 'platform_admin',
-      emailVerified: true,
-    });
+    if (verified) {
+      setAuthUser({
+        id: newAdmin.id,
+        name: newAdmin.name || 'Platform Administrator',
+        email: newAdmin.email,
+        role: 'platform_admin',
+        emailVerified: true,
+      });
+    }
   };
 
   const handleSetPlatformAdminPassword = async (
@@ -1846,12 +1925,55 @@ export default function App() {
     }
   };
 
-  // Auth Handlers
+  // Auth Handlers (auto-sync verified email status across user records)
   const handleLogin = (user: AuthUser) => {
     setAuthUser(user);
     setAuthScreen('login');
     if (user.role === 'employee' && user.employeeId) {
       setSelectedEmployeeId(user.employeeId);
+    }
+
+    if (user.emailVerified && user.email) {
+      const cleanEmail = user.email.trim().toLowerCase();
+      const nowIso = new Date().toISOString();
+
+      if (user.role === 'platform_admin') {
+        const adm = platformAdmins.find((a) => a.email.toLowerCase() === cleanEmail);
+        if (adm && !adm.emailVerified) {
+          const updated: PlatformAdmin = { ...adm, emailVerified: true, emailVerifiedAt: nowIso };
+          setPlatformAdmins((prev) => prev.map((a) => (a.id === adm.id ? updated : a)));
+          syncPlatformAdminToDb(updated).catch(console.error);
+        }
+      } else if (user.role === 'boss') {
+        const b = bosses.find(
+          (x) => x.email.toLowerCase() === cleanEmail && (!user.companyId || x.companyId === user.companyId)
+        );
+        if (b && !b.emailVerified) {
+          const updated: AssignedBoss = { ...b, emailVerified: true, emailVerifiedAt: nowIso };
+          setBosses((prev) => prev.map((x) => (x.id === b.id ? updated : x)));
+          syncBossToDb(updated).catch(console.error);
+        }
+      } else if (user.role === 'manager') {
+        const m = managers.find(
+          (x) => x.email.toLowerCase() === cleanEmail && (!user.companyId || x.companyId === user.companyId)
+        );
+        if (m && !m.emailVerified) {
+          const updated: AssignedManager = { ...m, emailVerified: true, emailVerifiedAt: nowIso };
+          setManagers((prev) => prev.map((x) => (x.id === m.id ? updated : x)));
+          syncManagerToDb(updated).catch(console.error);
+        }
+      } else if (user.role === 'employee') {
+        const emp = employees.find(
+          (x) =>
+            (x.id === user.employeeId || (x.email || '').toLowerCase() === cleanEmail) &&
+            (!user.companyId || x.companyId === user.companyId)
+        );
+        if (emp && !emp.emailVerified) {
+          const updated: Employee = { ...emp, emailVerified: true, emailVerifiedAt: nowIso };
+          setEmployees((prev) => prev.map((x) => (x.id === emp.id ? updated : x)));
+          syncEmployeeToDb(updated).catch(console.error);
+        }
+      }
     }
   };
 

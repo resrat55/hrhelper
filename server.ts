@@ -367,7 +367,7 @@ app.post('/api/auth/change-password', (req, res) => {
         password: newPassword.trim(),
         assignedAt: new Date().toISOString(),
         assignedBy: 'System Bootstrap',
-        isPrimary: true,
+        isPrimary: false,
       });
     }
     return res.json({ success: true, message: 'Executive Boss password updated successfully.' });
@@ -679,9 +679,6 @@ app.delete('/api/bosses/:id', (req, res) => {
   const target = bosses.find((b) => b.id === req.params.id);
   if (!target) {
     return res.status(404).json({ error: 'Boss not found' });
-  }
-  if (target.isPrimary) {
-    return res.status(403).json({ error: 'Cannot remove the primary company owner' });
   }
   const idx = bosses.findIndex((b) => b.id === req.params.id);
   if (idx !== -1) {

@@ -51,7 +51,7 @@ interface LoginViewProps {
   ) => void;
   onOpenCompanyRegister?: () => void;
   onSetPlatformAdminPassword?: (adminId: string, email: string, newPassword: string) => Promise<void>;
-  onSetupInitialPlatformAdmin?: (email: string, name: string, password: string) => Promise<void>;
+  onSetupInitialPlatformAdmin?: (email: string, name: string, password: string, verified?: boolean) => Promise<void>;
 }
 
 export default function LoginView({
@@ -357,7 +357,9 @@ export default function LoginView({
             return;
           } catch (signUpErr: any) {
             if (signUpErr?.code === 'auth/operation-not-allowed') {
-              completeLogin(false);
+              setErrorMsg(
+                'Email/Password sign-up is disabled in Firebase Console. Enable it under Authentication > Sign-in method to verify emails, or sign in with Google.'
+              );
               setIsSubmitting(false);
               return;
             }
@@ -375,12 +377,6 @@ export default function LoginView({
         setIsSubmitting(false);
         return;
       } else if (errCode === 'auth/operation-not-allowed') {
-        const matchedPlatformAdmin = platformAdmins.find((a) => a.email.toLowerCase().trim() === trimmedEmail);
-        if (matchedPlatformAdmin && matchedPlatformAdmin.password && password === matchedPlatformAdmin.password) {
-          completeLogin(false);
-          setIsSubmitting(false);
-          return;
-        }
         setErrorMsg(
           'Email/Password sign-in is disabled in your Firebase console. Please enable Email/Password under Authentication > Sign-in method, or sign in using Google.'
         );
@@ -398,7 +394,7 @@ export default function LoginView({
     }
   };
 
-  // First-time password setup handler for delegated Platform Admins added by email only
+  // First-time password setup handler for delegated Platform Admins (requires verified email)
   const handlePlatformAdminPasswordSetup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingAdminSetup) return;
@@ -415,36 +411,80 @@ export default function LoginView({
 
     setIsSubmitting(true);
     try {
-      let fbUid: string | undefined;
+      const targetEmail = pendingAdminSetup.email.trim().toLowerCase();
+      const targetName = pendingAdminSetup.name || 'Platform Admin';
+      let fbUser: FirebaseUser | null = null;
+      let emailSent = false;
+
       try {
-        const { user: fbUser } = await signUpWithFirebaseEmail(
-          pendingAdminSetup.email,
-          newAdminPass,
-          pendingAdminSetup.name || 'Platform Admin'
-        );
-        fbUid = fbUser.uid;
+        const res = await signUpWithFirebaseEmail(targetEmail, newAdminPass, targetName);
+        fbUser = res.user;
+        emailSent = res.emailSent;
       } catch (fbErr: any) {
-        if (fbErr?.code === 'auth/email-already-in-use') {
+        const code = fbErr?.code || '';
+        if (code === 'auth/email-already-in-use') {
           try {
-            const existing = await signInWithFirebaseEmail(pendingAdminSetup.email, newAdminPass);
-            fbUid = existing.uid;
+            fbUser = await signInWithFirebaseEmail(targetEmail, newAdminPass);
           } catch {
-            // allow proceeding with app-level password update if already registered under another provider
+            setAdminSetupError(
+              'This email already exists in authentication with another password. Use "Sign in with Google" or "Forgot Password" to verify ownership.'
+            );
+            setIsSubmitting(false);
+            return;
           }
+        } else if (code === 'auth/operation-not-allowed') {
+          setAdminSetupError(
+            'Email/Password sign-in is disabled in Firebase Console. Enable it to verify your email, or use "Sign in with Google".'
+          );
+          setIsSubmitting(false);
+          return;
+        } else {
+          setAdminSetupError(fbErr?.message || 'Failed to verify admin email. Please try again.');
+          setIsSubmitting(false);
+          return;
         }
       }
 
       if (onSetPlatformAdminPassword) {
-        await onSetPlatformAdminPassword(pendingAdminSetup.id, pendingAdminSetup.email, newAdminPass);
+        await onSetPlatformAdminPassword(pendingAdminSetup.id, targetEmail, newAdminPass);
       }
 
-      onLogin({
-        id: fbUid || pendingAdminSetup.id,
-        name: pendingAdminSetup.name || 'Platform Admin',
-        email: pendingAdminSetup.email,
-        role: 'platform_admin',
-        emailVerified: true,
-      });
+      if (fbUser && fbUser.emailVerified) {
+        onLogin({
+          id: fbUser.uid || pendingAdminSetup.id,
+          name: targetName,
+          email: targetEmail,
+          role: 'platform_admin',
+          emailVerified: true,
+        });
+        return;
+      }
+
+      // Send verification link if not sent yet and hold at verification screen
+      if (fbUser && !emailSent) {
+        try {
+          await sendFirebaseEmailVerification(fbUser);
+          emailSent = true;
+        } catch {
+          // handled by UI resend button
+        }
+      }
+
+      setPendingAdminSetup(null);
+      if (fbUser) {
+        setEmail(targetEmail);
+        setUnverifiedAccount({
+          email: targetEmail,
+          firebaseUser: fbUser,
+          name: targetName,
+        });
+        setVerificationFeedback({
+          type: 'info',
+          msg: emailSent
+            ? `Password saved! A verification link has been sent to ${targetEmail}. Verify your email to enter.`
+            : `Password saved! Please verify ${targetEmail} before signing in.`,
+        });
+      }
     } catch (err: any) {
       setAdminSetupError(err?.message || 'Failed to save password. Please try again.');
     } finally {
@@ -1436,13 +1476,61 @@ export default function LoginView({
                   }
                   setIsSettingUpInitAdmin(true);
                   try {
+                    const adminDisplayName = initAdminName.trim() || 'Platform Administrator';
+                    let fbUser: FirebaseUser | null = null;
+                    let emailSent = false;
+
                     try {
-                      await signUpWithFirebaseEmail(trimmedEmail, initAdminPassword, initAdminName.trim() || 'Platform Administrator');
-                    } catch {
-                      // Allow continuing if account already exists in Firebase Auth or email/pass disabled
+                      const res = await signUpWithFirebaseEmail(trimmedEmail, initAdminPassword, adminDisplayName);
+                      fbUser = res.user;
+                      emailSent = res.emailSent;
+                    } catch (fbErr: any) {
+                      const code = fbErr?.code || '';
+                      if (code === 'auth/email-already-in-use') {
+                        try {
+                          fbUser = await signInWithFirebaseEmail(trimmedEmail, initAdminPassword);
+                          if (!fbUser.emailVerified) {
+                            await sendFirebaseEmailVerification(fbUser).catch(() => {});
+                            emailSent = true;
+                          }
+                        } catch {
+                          setInitAdminError(
+                            'This email already exists in authentication with a different password. Use "Verify & Set Up with Google" below.'
+                          );
+                          setIsSettingUpInitAdmin(false);
+                          return;
+                        }
+                      } else if (code === 'auth/operation-not-allowed') {
+                        setInitAdminError(
+                          'Email/Password sign-up is disabled in Firebase Console. Enable it under Authentication > Sign-in method, or use "Verify & Set Up with Google" below.'
+                        );
+                        setIsSettingUpInitAdmin(false);
+                        return;
+                      } else {
+                        setInitAdminError(fbErr?.message || 'Could not send verification email.');
+                        setIsSettingUpInitAdmin(false);
+                        return;
+                      }
                     }
-                    await onSetupInitialPlatformAdmin(trimmedEmail, initAdminName.trim() || 'Platform Administrator', initAdminPassword);
+
+                    const isVerified = Boolean(fbUser?.emailVerified);
+                    await onSetupInitialPlatformAdmin(trimmedEmail, adminDisplayName, initAdminPassword, isVerified);
                     setShowInitialAdminSetup(false);
+
+                    if (!isVerified && fbUser) {
+                      setEmail(trimmedEmail);
+                      setUnverifiedAccount({
+                        email: trimmedEmail,
+                        firebaseUser: fbUser,
+                        name: adminDisplayName,
+                      });
+                      setVerificationFeedback({
+                        type: 'info',
+                        msg: emailSent
+                          ? `Verification link sent to ${trimmedEmail}. Please verify your email before accessing the admin console.`
+                          : `Please verify ${trimmedEmail} before accessing the admin console.`,
+                      });
+                    }
                   } catch (err: any) {
                     setInitAdminError(err?.message || 'Failed to create Platform Admin.');
                   } finally {
@@ -1500,7 +1588,33 @@ export default function LoginView({
                   disabled={isSettingUpInitAdmin}
                   className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white rounded-xl text-xs font-extrabold cursor-pointer"
                 >
-                  {isSettingUpInitAdmin ? 'Creating Admin...' : 'Create Platform Admin & Sign In'}
+                  {isSettingUpInitAdmin ? 'Sending Verification...' : 'Create Admin & Verify Email'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSettingUpInitAdmin}
+                  onClick={async () => {
+                    setInitAdminError(null);
+                    setIsSettingUpInitAdmin(true);
+                    try {
+                      const gUser = await signInWithGooglePopup();
+                      if (!gUser || !gUser.email || !gUser.emailVerified) {
+                        setInitAdminError('Google verification was cancelled or email is unverified.');
+                        return;
+                      }
+                      const gName = initAdminName.trim() || gUser.displayName || 'Platform Administrator';
+                      const gPass = initAdminPassword.length >= 6 ? initAdminPassword : '';
+                      await onSetupInitialPlatformAdmin(gUser.email.toLowerCase(), gName, gPass, true);
+                      setShowInitialAdminSetup(false);
+                    } catch (err: any) {
+                      setInitAdminError(err?.message || 'Failed to set up admin with Google.');
+                    } finally {
+                      setIsSettingUpInitAdmin(false);
+                    }
+                  }}
+                  className="w-full py-2.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Verify & Set Up with Google
                 </button>
               </form>
             </motion.div>

@@ -18,6 +18,9 @@ export interface Company {
   status: CompanyStatus;
   ownerEmail: string;
   ownerName: string;
+  ownerEmailVerified?: boolean;
+  emailVerifiedAt?: string;
+  ownerAuthUid?: string;
   createdAt: string;
   approvedAt?: string;
   approvedBy?: string;
@@ -28,8 +31,10 @@ export interface PlatformAdmin {
   email: string;
   name?: string;
   password?: string; // Set by the admin themselves on first login
-  isPrimary?: boolean; // proyocollection@gmail.com
+  isPrimary?: boolean;
   needsPasswordSetup?: boolean; // True when added by email only
+  emailVerified?: boolean;
+  emailVerifiedAt?: string;
   assignedAt: string;
   assignedBy: string;
 }
@@ -41,6 +46,8 @@ export interface AssignedManager {
   password?: string;
   companyId?: string;
   companyUserId?: string;
+  emailVerified?: boolean;
+  emailVerifiedAt?: string;
   assignedAt: string;
   assignedBy: string;
 }
@@ -52,6 +59,8 @@ export interface AssignedBoss {
   password?: string;
   companyId?: string;
   companyUserId?: string;
+  emailVerified?: boolean;
+  emailVerifiedAt?: string;
   assignedAt: string;
   assignedBy: string;
   isPrimary?: boolean;
@@ -112,6 +121,8 @@ export interface Employee {
   createdAt: string;
   daysOff: string[]; // e.g. ["Saturday", "Sunday"]
   isApproved: boolean; // false for pending registrations
+  emailVerified?: boolean;
+  emailVerifiedAt?: string;
   employeeType?: 'part-time' | 'full-time';
   fixedSalary?: number; // fixed monthly salary for full-time employee
   dutyStartTime?: string; // fixed duty start time e.g. "09:00" (for part-time: used only for calculating overtime)

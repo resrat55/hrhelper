@@ -114,7 +114,7 @@ interface AdminViewProps {
     assignedShiftType?: ShiftType,
     breakStartTime?: string,
     breakEndTime?: string
-  ) => void;
+  ) => Promise<any> | void;
   onDeleteEmployee: (id: string) => void;
   onUpdateRates: (
     id: string,
@@ -142,7 +142,7 @@ interface AdminViewProps {
   onToggleEmployeeStatus?: (id: string, newStatus: 'active' | 'suspended') => void;
   onToggleAttendanceEditLock?: (id: string, unlocked?: boolean) => void;
   managers?: AssignedManager[];
-  onAssignManager?: (email: string, name?: string) => void;
+  onAssignManager?: (email: string, name?: string) => Promise<any> | void;
   onRemoveManager?: (managerId: string) => void;
   bosses?: AssignedBoss[];
   company?: Company;
@@ -212,7 +212,7 @@ export default function AdminView({
   // Boss Assignment State (Boss only)
   const [assignBossEmail, setAssignBossEmail] = useState('');
   const [assignBossName, setAssignBossName] = useState('');
-  const [assignBossPassword, setAssignBossPassword] = useState('password123');
+  const [assignBossPassword, setAssignBossPassword] = useState('');
   const [assignBossSuccessMsg, setAssignBossSuccessMsg] = useState('');
   const [assignBossErrorMsg, setAssignBossErrorMsg] = useState('');
   const [bossToRemoveId, setBossToRemoveId] = useState<string>('');
@@ -265,7 +265,9 @@ export default function AdminView({
   const [newEmpName, setNewEmpName] = useState('');
   const [newEmpDesignation, setNewEmpDesignation] = useState('');
   const [newEmpEmail, setNewEmpEmail] = useState('');
-  const [newEmpPassword, setNewEmpPassword] = useState('password123');
+  const [newEmpPassword, setNewEmpPassword] = useState('');
+  const [addEmpErrorMsg, setAddEmpErrorMsg] = useState('');
+  const [addEmpSuccessMsg, setAddEmpSuccessMsg] = useState('');
   const [newEmpRate, setNewEmpRate] = useState('20');
   const [newEmpBonus, setNewEmpBonus] = useState('50');
   const [newEmpDaysOff, setNewEmpDaysOff] = useState<string[]>(['Saturday', 'Sunday']);
@@ -678,47 +680,69 @@ export default function AdminView({
     return list.sort((a, b) => b.date.localeCompare(a.date));
   }, [runningEmployees]);
 
-  const handleAddEmployeeSubmit = (e: React.FormEvent) => {
+  const handleAddEmployeeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAddEmpErrorMsg('');
+    setAddEmpSuccessMsg('');
     const rate = parseFloat(newEmpRate);
     const bonus = parseFloat(newEmpBonus);
     const fixedSalary = parseFloat(newEmpFixedSalary);
+    const trimmedEmail = newEmpEmail.trim().toLowerCase();
+    const trimmedPassword = newEmpPassword.trim();
+
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setAddEmpErrorMsg('A valid work email address is required so we can send email verification.');
+      return;
+    }
+    if (trimmedPassword.length < 6) {
+      setAddEmpErrorMsg('Initial password must be at least 6 characters long.');
+      return;
+    }
+
     if (newEmpName.trim() && !isNaN(rate) && !isNaN(bonus) && rate >= 0 && bonus >= 0) {
       const breakMins = Math.max(0, (parseInt(newEmpBreakHours, 10) || 0) * 60 + (parseInt(newEmpBreakMinutes, 10) || 0));
-      onAddEmployee(
-        newEmpName.trim(),
-        rate,
-        bonus,
-        newEmpDaysOff,
-        newEmpType,
-        newEmpType === 'full-time' ? fixedSalary : 0,
-        newEmpEmail.trim() || undefined,
-        newEmpPassword.trim() || undefined,
-        newEmpDutyStartTime,
-        newEmpDutyEndTime,
-        newEmpDesignation.trim() || (newEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
-        newEmpType === 'part-time' ? breakMins : 0,
-        newEmpType === 'part-time' ? newEmpAssignedShift : undefined,
-        newEmpType === 'part-time' ? newEmpBreakStart : undefined,
-        newEmpType === 'part-time' ? newEmpBreakEnd : undefined
-      );
-      setNewEmpName('');
-      setNewEmpDesignation('');
-      setNewEmpEmail('');
-      setNewEmpPassword('password123');
-      setNewEmpRate('20');
-      setNewEmpBonus('50');
-      setNewEmpDaysOff(['Saturday', 'Sunday']);
-      setNewEmpType('part-time');
-      setNewEmpFixedSalary('1500');
-      setNewEmpDutyStartTime('09:00');
-      setNewEmpDutyEndTime('18:00');
-      setNewEmpAssignedShift('Day');
-      setNewEmpBreakHours('1');
-      setNewEmpBreakMinutes('0');
-      setNewEmpBreakStart('12:00');
-      setNewEmpBreakEnd('14:00');
-      setShowAddEmployeeForm(false);
+      try {
+        const res: any = await onAddEmployee(
+          newEmpName.trim(),
+          rate,
+          bonus,
+          newEmpDaysOff,
+          newEmpType,
+          newEmpType === 'full-time' ? fixedSalary : 0,
+          trimmedEmail,
+          trimmedPassword,
+          newEmpDutyStartTime,
+          newEmpDutyEndTime,
+          newEmpDesignation.trim() || (newEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
+          newEmpType === 'part-time' ? breakMins : 0,
+          newEmpType === 'part-time' ? newEmpAssignedShift : undefined,
+          newEmpType === 'part-time' ? newEmpBreakStart : undefined,
+          newEmpType === 'part-time' ? newEmpBreakEnd : undefined
+        );
+        setAddEmpSuccessMsg(
+          res?.message || `Created ${newEmpName.trim()} and sent a verification email to ${trimmedEmail}.`
+        );
+        setTimeout(() => setAddEmpSuccessMsg(''), 6000);
+        setNewEmpName('');
+        setNewEmpDesignation('');
+        setNewEmpEmail('');
+        setNewEmpPassword('');
+        setNewEmpRate('20');
+        setNewEmpBonus('50');
+        setNewEmpDaysOff(['Saturday', 'Sunday']);
+        setNewEmpType('part-time');
+        setNewEmpFixedSalary('1500');
+        setNewEmpDutyStartTime('09:00');
+        setNewEmpDutyEndTime('18:00');
+        setNewEmpAssignedShift('Day');
+        setNewEmpBreakHours('1');
+        setNewEmpBreakMinutes('0');
+        setNewEmpBreakStart('12:00');
+        setNewEmpBreakEnd('14:00');
+        setShowAddEmployeeForm(false);
+      } catch (err: any) {
+        setAddEmpErrorMsg(err?.message || 'Failed to add employee.');
+      }
     }
   };
 
@@ -1339,8 +1363,20 @@ export default function AdminView({
                   >
                     <form onSubmit={handleAddEmployeeSubmit} className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4" id="add-employee-form-element">
                       <div className="flex items-center gap-2 text-slate-800 font-bold text-sm mb-1">
-                        <UserPlus className="w-4 h-4 text-indigo-600" /> Create New Staff Account
+                        <UserPlus className="w-4 h-4 text-indigo-600" /> Create New Staff Account (Email Verification Required)
                       </div>
+                      {addEmpErrorMsg && (
+                        <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 font-bold flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>{addEmpErrorMsg}</span>
+                        </div>
+                      )}
+                      {addEmpSuccessMsg && (
+                        <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800 font-bold flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>{addEmpSuccessMsg}</span>
+                        </div>
+                      )}
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                         <div className="sm:col-span-2">
                           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Full Name</label>
@@ -1367,22 +1403,25 @@ export default function AdminView({
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Work Email (Login ID)</label>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Work Email (Verification Link Sent) *</label>
                           <input
                             type="email"
                             id="new-employee-email-input"
                             placeholder="e.g. robert@company.com"
+                            required
                             className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
                             value={newEmpEmail}
                             onChange={(e) => setNewEmpEmail(e.target.value)}
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password</label>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Initial Password (Min 6 chars) *</label>
                           <input
-                            type="text"
+                            type="password"
                             id="new-employee-password-input"
-                            placeholder="password123"
+                            placeholder="Min 6 characters"
+                            required
+                            minLength={6}
                             className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
                             value={newEmpPassword}
                             onChange={(e) => setNewEmpPassword(e.target.value)}
@@ -4021,7 +4060,7 @@ export default function AdminView({
             )}
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 setAssignErrorMsg('');
                 setAssignSuccessMsg('');
@@ -4029,12 +4068,8 @@ export default function AdminView({
                 const trimmedEmail = assignManagerEmail.trim().toLowerCase();
                 const trimmedName = assignManagerName.trim();
 
-                if (!trimmedEmail) {
+                if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
                   setAssignErrorMsg('Please enter a valid manager email address.');
-                  return;
-                }
-                if (!trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
-                  setAssignErrorMsg('Please enter a valid format for email address.');
                   return;
                 }
                 if (currentUser?.email && trimmedEmail === currentUser.email.toLowerCase()) {
@@ -4047,11 +4082,17 @@ export default function AdminView({
                 }
 
                 if (onAssignManager) {
-                  onAssignManager(trimmedEmail, trimmedName || undefined);
-                  setAssignSuccessMsg(`Successfully appointed ${trimmedName || trimmedEmail} as Operations Manager.`);
-                  setAssignManagerEmail('');
-                  setAssignManagerName('');
-                  setTimeout(() => setAssignSuccessMsg(''), 4000);
+                  try {
+                    const res: any = await onAssignManager(trimmedEmail, trimmedName || undefined);
+                    setAssignSuccessMsg(
+                      res?.message || `Appointed ${trimmedName || trimmedEmail} and sent a verification email.`
+                    );
+                    setAssignManagerEmail('');
+                    setAssignManagerName('');
+                    setTimeout(() => setAssignSuccessMsg(''), 6000);
+                  } catch (err: any) {
+                    setAssignErrorMsg(err?.message || 'Failed to appoint manager.');
+                  }
                 }
               }}
               className="grid grid-cols-1 md:grid-cols-12 gap-3.5"
@@ -4171,10 +4212,17 @@ export default function AdminView({
                         </td>
 
                         <td className="py-3.5 px-4 text-center">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            Active Authority
-                          </span>
+                          {mgr.emailVerified ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                              Email Verified
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                              Pending Verification
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 text-right">
@@ -4275,10 +4323,14 @@ export default function AdminView({
 
                 const trimmedEmail = assignBossEmail.trim().toLowerCase();
                 const trimmedName = assignBossName.trim();
-                const trimmedPassword = assignBossPassword.trim() || 'password123';
+                const trimmedPassword = assignBossPassword.trim();
 
-                if (!trimmedEmail || !trimmedEmail.includes('@')) {
+                if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
                   setAssignBossErrorMsg('Please enter a valid email address.');
+                  return;
+                }
+                if (trimmedPassword.length < 6) {
+                  setAssignBossErrorMsg('Initial password must be at least 6 characters long.');
                   return;
                 }
 
@@ -4289,12 +4341,14 @@ export default function AdminView({
 
                 if (onAddBoss) {
                   try {
-                    await onAddBoss(trimmedEmail, trimmedName || undefined, trimmedPassword);
-                    setAssignBossSuccessMsg(`Successfully appointed ${trimmedName || trimmedEmail} as an Executive Boss.`);
+                    const res: any = await onAddBoss(trimmedEmail, trimmedName || undefined, trimmedPassword);
+                    setAssignBossSuccessMsg(
+                      res?.message || `Appointed ${trimmedName || trimmedEmail} and sent a verification email.`
+                    );
                     setAssignBossEmail('');
                     setAssignBossName('');
-                    setAssignBossPassword('password123');
-                    setTimeout(() => setAssignBossSuccessMsg(''), 4500);
+                    setAssignBossPassword('');
+                    setTimeout(() => setAssignBossSuccessMsg(''), 6000);
                   } catch (err: any) {
                     setAssignBossErrorMsg(err?.message || 'Failed to appoint boss.');
                   }
@@ -4334,13 +4388,15 @@ export default function AdminView({
 
               <div className="md:col-span-3">
                 <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Initial Password <span className="text-slate-400 font-normal">(Can be changed)</span>
+                  Initial Password <span className="text-rose-500">*</span>
                 </label>
                 <input
-                  type="text"
+                  type="password"
+                  required
+                  minLength={6}
                   value={assignBossPassword}
                   onChange={(e) => setAssignBossPassword(e.target.value)}
-                  placeholder="password123"
+                  placeholder="Min 6 characters"
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-medium text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
                 />
               </div>
@@ -4396,7 +4452,8 @@ export default function AdminView({
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
                     {uniqueBosses.map((boss, idx) => {
-                      const isRootPrimary = !!boss.isPrimary;
+                      const isSelfBoss =
+                        currentUser?.email && boss.email.toLowerCase() === currentUser.email.toLowerCase();
                       return (
                         <tr key={boss.id ? `${boss.id}-${idx}` : `boss-${boss.email}-${idx}`} className="hover:bg-slate-50/60 transition">
                           <td className="py-3.5 px-4">
@@ -4406,10 +4463,10 @@ export default function AdminView({
                               </div>
                               <div>
                                 <span className="font-bold text-slate-900 block flex items-center gap-1.5">
-                                  {boss.name || 'Executive Boss'}
-                                  {isRootPrimary && (
-                                    <span className="text-[9px] font-black uppercase px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded">
-                                      Primary
+                                  {boss.name || 'Executive Owner'}
+                                  {isSelfBoss && (
+                                    <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 rounded">
+                                      You
                                     </span>
                                   )}
                                 </span>
@@ -4429,32 +4486,33 @@ export default function AdminView({
                               year: 'numeric',
                               month: 'short',
                               day: 'numeric'
-                            }) : 'Primary Inception'}
+                            }) : '—'}
                           </td>
 
                           <td className="py-3.5 px-4 text-slate-600 text-[11px]">
-                            <span className="font-medium text-slate-700">{boss.assignedBy || 'Founding Executive'}</span>
+                            <span className="font-medium text-slate-700">{boss.assignedBy || 'Company Owner'}</span>
                           </td>
 
                           <td className="py-3.5 px-4 text-center">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              isRootPrimary
-                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            }`}>
-                              <span className={`w-1.5 h-1.5 rounded-full ${isRootPrimary ? 'bg-amber-600' : 'bg-emerald-500 animate-pulse'}`}></span>
-                              {isRootPrimary ? 'Founding Executive' : 'Authorized Co-Boss'}
-                            </span>
+                            {boss.emailVerified ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                Email Verified
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                Pending Verification
+                              </span>
+                            )}
                           </td>
 
                           <td className="py-3.5 px-4 text-right">
-                            {isRootPrimary ? (
-                              <span className="text-[11px] font-bold text-slate-400 italic">
-                                Permanent Primary
-                              </span>
-                            ) : bossToRemoveId === boss.id ? (
+                            {bossToRemoveId === boss.id ? (
                               <div className="inline-flex items-center gap-1.5 bg-rose-50 px-2.5 py-1 rounded-xl border border-rose-200">
-                                <span className="font-bold text-rose-800 text-[11px]">Confirm Revoke?</span>
+                                <span className="font-bold text-rose-800 text-[11px]">
+                                  {isSelfBoss ? 'Remove self & sign out?' : 'Confirm Revoke?'}
+                                </span>
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -4480,10 +4538,10 @@ export default function AdminView({
                                 type="button"
                                 onClick={() => setBossToRemoveId(boss.id)}
                                 className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ml-auto cursor-pointer"
-                                title="Revoke executive boss authority"
+                                title="Revoke executive owner access"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                <span>Remove Boss</span>
+                                <span>Remove Owner</span>
                               </button>
                             )}
                           </td>

@@ -53,7 +53,7 @@ interface PlatformAdminViewProps {
     company: Omit<Company, 'id' | 'createdAt' | 'status' | 'approvedAt' | 'approvedBy'>,
     ownerPassword: string
   ) => Promise<Company>;
-  onAddPlatformAdmin: (email: string, name?: string) => Promise<void> | void;
+  onAddPlatformAdmin: (email: string, name?: string) => Promise<any> | void;
   onRemovePlatformAdmin: (adminId: string) => Promise<void> | void;
 }
 
@@ -263,7 +263,12 @@ export default function PlatformAdminView({
         },
         newOwnerPassword
       );
-      showToast('success', `Added and approved "${created.name}" (${created.companyUserId}).`);
+      showToast(
+        'success',
+        created.ownerEmailVerified
+          ? `Added and approved "${created.name}" (${created.companyUserId}). Owner email verified.`
+          : `Added and approved "${created.name}" (${created.companyUserId}). Verification email sent to ${created.ownerEmail}.`
+      );
       resetAddCompanyForm();
       setIsAddModalOpen(false);
     } catch (err: any) {
@@ -286,12 +291,13 @@ export default function PlatformAdminView({
       return;
     }
     try {
-      await onAddPlatformAdmin(trimmedEmail, adminName.trim() || undefined);
+      const res: any = await onAddPlatformAdmin(trimmedEmail, adminName.trim() || undefined);
       setAdminEmail('');
       setAdminName('');
       showToast(
         'success',
-        `Added ${trimmedEmail} as Platform Admin. They will set their own password on first login.`
+        res?.message ||
+          `Added ${trimmedEmail} as Platform Admin. Verification link sent — they must verify email and set password on first login.`
       );
     } catch (err: any) {
       setAdminError(err?.message || 'Could not add platform admin.');
@@ -532,6 +538,22 @@ export default function PlatformAdminView({
                       <div className="flex items-center gap-2 min-w-0">
                         <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="truncate font-medium">{company.email}</span>
+                        {company.ownerEmailVerified ? (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0"
+                            title={company.emailVerifiedAt ? `Verified ${new Date(company.emailVerifiedAt).toLocaleString()}` : 'Email verified'}
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            Verified
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded shrink-0"
+                            title="Added without email verification"
+                          >
+                            Unverified
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 min-w-0">
                         <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -693,7 +715,6 @@ export default function PlatformAdminView({
                 </div>
               ) : (
                 platformAdmins.map((admin) => {
-                  const isRoot = !!admin.isPrimary;
                   const isSelf =
                     admin.email.toLowerCase() === currentUser.email.toLowerCase();
                   return (
@@ -706,25 +727,25 @@ export default function PlatformAdminView({
                           <span className="text-sm font-bold text-slate-900 truncate">
                             {admin.email}
                           </span>
-                          {isRoot && (
-                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                              Primary Admin
-                            </span>
-                          )}
                           {isSelf && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
                               You
+                            </span>
+                          )}
+                          {admin.emailVerified ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Email Verified
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                              Pending Email Verification
                             </span>
                           )}
                           {admin.needsPasswordSetup && !admin.password ? (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                               Pending Password Setup
                             </span>
-                          ) : (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Active
-                            </span>
-                          )}
+                          ) : null}
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {admin.name || 'Platform Admin'} • Added by {admin.assignedBy}

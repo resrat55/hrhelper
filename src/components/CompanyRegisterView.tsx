@@ -19,6 +19,9 @@ import {
   ShieldCheck,
   Eye,
   EyeOff,
+  RefreshCw,
+  Send,
+  MailCheck,
 } from 'lucide-react';
 import { Company } from '../types';
 import {
@@ -33,7 +36,14 @@ import {
   buildFullCompanyUserId,
   getCurrencyByCode,
 } from '../utils/companyUtils';
-import { signUpWithFirebaseEmail } from '../firebase';
+import {
+  signUpWithFirebaseEmail,
+  signInWithFirebaseEmail,
+  sendFirebaseEmailVerification,
+  refreshVerifiedAuthSession,
+  signInWithGooglePopup,
+  logOutFirebase,
+} from '../firebase';
 
 interface CompanyRegisterViewProps {
   existingCompanies: Company[];
@@ -65,10 +75,47 @@ export default function CompanyRegisterView({
   const [currencyCode, setCurrencyCode] = useState<string>(DEFAULT_CURRENCY.code);
   const [userManuallyPickedCurrency, setUserManuallyPickedCurrency] = useState(false);
 
+  // Real Firebase Auth Email Verification state
+  const [verificationStatus, setVerificationStatus] = useState<'idle' | 'sent' | 'verified'>('idle');
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
+  const [verifiedAuthUid, setVerifiedAuthUid] = useState<string | null>(null);
+  const [emailVerifiedAt, setEmailVerifiedAt] = useState<string | null>(null);
+  const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdCompany, setCreatedCompany] = useState<Company | null>(null);
   const [copiedId, setCopiedId] = useState(false);
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const isEmailVerifiedForCurrent =
+    verificationStatus === 'verified' &&
+    Boolean(verifiedEmail) &&
+    verifiedEmail === normalizedEmail &&
+    Boolean(verifiedAuthUid);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  // If the user edits the email away from the verified/pending address, invalidate verification immediately
+  useEffect(() => {
+    if (verificationStatus !== 'idle' && verifiedEmail && normalizedEmail !== verifiedEmail) {
+      setVerificationStatus('idle');
+      setVerifiedEmail(null);
+      setVerifiedAuthUid(null);
+      setEmailVerifiedAt(null);
+      setVerificationNotice(null);
+      setVerificationError(null);
+    }
+  }, [normalizedEmail, verificationStatus, verifiedEmail]);
 
   const selectedCountryInfo = useMemo(
     () => getCountryByCode(selectedCountryCode),
@@ -137,6 +184,197 @@ export default function CompanyRegisterView({
     }
   };
 
+  const markVerified = (addr: string, uid: string) => {
+    const clean = addr.trim().toLowerCase();
+    setEmail(clean);
+    setVerifiedEmail(clean);
+    setVerifiedAuthUid(uid);
+    setEmailVerifiedAt(new Date().toISOString());
+    setVerificationStatus('verified');
+    setVerificationError(null);
+    setVerificationNotice(`Email "${clean}" verified. You can now submit your company.`);
+    setError(null);
+  };
+
+  const handleResetVerification = async () => {
+    setVerificationStatus('idle');
+    setVerifiedEmail(null);
+    setVerifiedAuthUid(null);
+    setEmailVerifiedAt(null);
+    setVerificationNotice(null);
+    setVerificationError(null);
+    setResendCooldown(0);
+    await logOutFirebase().catch(() => {});
+  };
+
+  const handleSendVerificationEmail = async () => {
+    setError(null);
+    setVerificationError(null);
+    setVerificationNotice(null);
+
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedOwner = ownerName.trim();
+
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setVerificationError('Enter a valid Official Email address first.');
+      return;
+    }
+    if (ownerPassword.length < 6) {
+      setVerificationError('Enter a password (minimum 6 characters) before sending the verification link.');
+      return;
+    }
+    if (ownerPassword !== confirmPassword) {
+      setVerificationError('Password and Confirm Password must match before verifying.');
+      return;
+    }
+
+    setVerificationBusy(true);
+    try {
+      const { user, emailSent } = await signUpWithFirebaseEmail(
+        trimmedEmail,
+        ownerPassword,
+        trimmedOwner || undefined
+      );
+
+      if (user.emailVerified) {
+        await user.getIdToken(true);
+        markVerified(user.email || trimmedEmail, user.uid);
+        return;
+      }
+
+      if (!emailSent) {
+        setVerificationError(
+          'Could not send the verification email. Please try again in a moment or verify with Google.'
+        );
+        return;
+      }
+
+      setVerifiedEmail(trimmedEmail);
+      setVerificationStatus('sent');
+      setResendCooldown(60);
+      setVerificationNotice(
+        `Verification link sent to ${trimmedEmail}. Open your inbox (check spam/junk), click the link, then press "I've Verified My Email".`
+      );
+    } catch (fbErr: any) {
+      const code = fbErr?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        // Account already exists — sign in to check status or resend verification
+        try {
+          const existingUser = await signInWithFirebaseEmail(trimmedEmail, ownerPassword);
+          if (existingUser.emailVerified) {
+            await existingUser.getIdToken(true);
+            markVerified(existingUser.email || trimmedEmail, existingUser.uid);
+            return;
+          }
+          await sendFirebaseEmailVerification(existingUser);
+          setVerifiedEmail(trimmedEmail);
+          setVerificationStatus('sent');
+          setResendCooldown(60);
+          setVerificationNotice(
+            `Verification link resent to ${trimmedEmail}. Click the link in your email, then press "I've Verified My Email".`
+          );
+        } catch (signInErr: any) {
+          const siCode = signInErr?.code || '';
+          if (siCode === 'auth/wrong-password' || siCode === 'auth/invalid-credential') {
+            setVerificationError(
+              'This email is already registered with a different password. Enter that existing password or click "Verify with Google".'
+            );
+          } else {
+            setVerificationError(
+              signInErr?.message || 'Unable to send verification email for this account.'
+            );
+          }
+        }
+      } else if (code === 'auth/operation-not-allowed') {
+        setVerificationError(
+          'Email/Password sign-up is not enabled yet in Firebase Console (Authentication → Sign-in method → Email/Password). Enable it there or click "Verify with Google" below.'
+        );
+      } else if (code === 'auth/invalid-email') {
+        setVerificationError('Please enter a valid email address.');
+      } else if (code === 'auth/too-many-requests') {
+        setVerificationError('Too many requests. Please wait a minute before requesting another link.');
+      } else {
+        setVerificationError(
+          fbErr?.message || 'Failed to send verification email. Try again or verify with Google.'
+        );
+      }
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (resendCooldown > 0 || !verifiedEmail) return;
+    setVerificationError(null);
+    setVerificationBusy(true);
+    try {
+      await sendFirebaseEmailVerification();
+      setResendCooldown(60);
+      setVerificationNotice(`Verification link resent to ${verifiedEmail}. Please check your inbox and spam folder.`);
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/too-many-requests') {
+        setVerificationError('Too many verification emails sent. Please wait a few minutes before trying again.');
+      } else {
+        setVerificationError(err?.message || 'Could not resend verification email. Try signing in again.');
+      }
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    const targetEmail = verifiedEmail || normalizedEmail;
+    if (!targetEmail) return;
+    setVerificationError(null);
+    setVerificationBusy(true);
+    try {
+      const { verified, user } = await refreshVerifiedAuthSession(targetEmail);
+      if (verified && user) {
+        markVerified(user.email || targetEmail, user.uid);
+      } else if (!user) {
+        setVerificationError('Your verification session expired. Please send a new verification link.');
+        setVerificationStatus('idle');
+      } else {
+        setVerificationError(
+          'Email is not verified yet. Click the link inside your verification email first, then check again.'
+        );
+      }
+    } catch (err: any) {
+      setVerificationError(err?.message || 'Could not check verification status. Please try again.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
+  const handleVerifyWithGoogle = async () => {
+    setError(null);
+    setVerificationError(null);
+    setVerificationNotice(null);
+    setVerificationBusy(true);
+    try {
+      const user = await signInWithGooglePopup();
+      if (!user) {
+        setVerificationError('Google verification was cancelled or blocked. Please try again.');
+        return;
+      }
+      if (!user.email || !user.emailVerified) {
+        setVerificationError('Your Google account does not have a verified email address.');
+        await logOutFirebase().catch(() => {});
+        return;
+      }
+      await user.getIdToken(true);
+      if (!ownerName.trim() && user.displayName) {
+        setOwnerName(user.displayName);
+      }
+      markVerified(user.email, user.uid);
+    } catch (err: any) {
+      setVerificationError(err?.message || 'Google email verification failed. Please try again.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -165,8 +403,12 @@ export default function CompanyRegisterView({
       setError(`Company User ID "${fullCompanyUserId}" is already taken. Please customize the second part to make it unique.`);
       return;
     }
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError('Please enter a valid official company / owner email address.');
+      return;
+    }
+    if (!isEmailVerifiedForCurrent) {
+      setError('Please verify your Official Email address before submitting your company.');
       return;
     }
     if (!trimmedOwner) {
@@ -188,20 +430,19 @@ export default function CompanyRegisterView({
 
     setIsSubmitting(true);
     try {
-      // Attempt Firebase Auth registration (gracefully ignores if already exists or disabled)
-      try {
-        await signUpWithFirebaseEmail(trimmedEmail, ownerPassword, trimmedOwner);
-      } catch (fbErr: any) {
-        const code = fbErr?.code || '';
-        if (code === 'auth/email-already-in-use') {
-          // Owner may already have a Firebase Auth account; continue creating company profile
-          console.info('Owner email already exists in auth provider, linking company record.');
-        } else {
-          console.warn('Auth provisioning notice during company registration:', fbErr?.message || fbErr);
-        }
+      // Confirm live Firebase Auth session & refresh JWT before writing to Firestore
+      const { verified, user } = await refreshVerifiedAuthSession(trimmedEmail);
+      if (!verified || !user) {
+        setVerificationStatus('idle');
+        setVerifiedEmail(null);
+        setVerifiedAuthUid(null);
+        setEmailVerifiedAt(null);
+        setError('Your email verification session expired. Please verify your Official Email again.');
+        return;
       }
 
       const cleanSuffix = sanitizeCompanyIdSuffix(customSuffix);
+      const verifiedTimestamp = emailVerifiedAt || new Date().toISOString();
       const created = await onCreateCompany(
         {
           companyUserId: fullCompanyUserId,
@@ -217,10 +458,15 @@ export default function CompanyRegisterView({
           currencySymbol: selectedCurrency.symbol,
           ownerEmail: trimmedEmail,
           ownerName: trimmedOwner,
+          ownerEmailVerified: true,
+          emailVerifiedAt: verifiedTimestamp,
+          ownerAuthUid: user.uid,
         },
         ownerPassword
       );
 
+      // Sign out the registration session cleanly so pending owners wait for admin approval
+      await logOutFirebase().catch(() => {});
       setCreatedCompany(created);
     } catch (err: any) {
       setError(err?.message || 'Failed to register company. Please try again.');
@@ -244,7 +490,8 @@ export default function CompanyRegisterView({
             Company Submitted for Approval
           </h2>
           <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-            <span className="font-bold text-slate-800">{createdCompany.name}</span> has been registered and is awaiting approval from the Platform Admin. Once approved, you and your team can sign in normally with email and password.
+            <span className="font-bold text-slate-800">{createdCompany.name}</span> has been registered with verified email{' '}
+            <span className="font-semibold text-emerald-700">{createdCompany.ownerEmail}</span> and is awaiting approval from the Platform Admin. Once approved, you and your team can sign in normally with email and password.
           </p>
 
           <div className="mt-6 bg-slate-900 rounded-2xl p-5 text-white text-left space-y-3">
@@ -275,11 +522,18 @@ export default function CompanyRegisterView({
                 )}
               </button>
             </div>
-            <div className="pt-3 border-t border-slate-700/80 grid grid-cols-2 gap-3 text-xs">
+            <div className="pt-3 border-t border-slate-700/80 grid grid-cols-3 gap-3 text-xs">
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase font-bold">Currency</span>
                 <span className="font-bold text-slate-100">
                   {createdCompany.currencySymbol} {createdCompany.currencyCode}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold">Email</span>
+                <span className="font-bold text-emerald-400 inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Verified
                 </span>
               </div>
               <div>
@@ -312,7 +566,10 @@ export default function CompanyRegisterView({
         {/* Back button */}
         <button
           type="button"
-          onClick={onBackToLogin}
+          onClick={() => {
+            logOutFirebase().catch(() => {});
+            onBackToLogin();
+          }}
           className="mb-5 inline-flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:border-slate-300 px-3.5 py-2 rounded-xl transition cursor-pointer shadow-2xs"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -335,7 +592,7 @@ export default function CompanyRegisterView({
                   Create Your Company Workspace
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-                  Isolated attendance & payroll environment with country-code currency setup.
+                  Isolated attendance & payroll environment with verified owner email setup.
                 </p>
               </div>
             </div>
@@ -535,12 +792,20 @@ export default function CompanyRegisterView({
               </div>
             </div>
 
-            {/* Section 2: Owner Account */}
+            {/* Section 2: Owner Account & Required Email Verification */}
             <div className="space-y-4 pt-4 border-t border-slate-200">
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Owner / Executive Account
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Owner / Executive Account
+                </h2>
+                {isEmailVerifiedForCurrent && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Email Verified
+                  </span>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
@@ -570,8 +835,13 @@ export default function CompanyRegisterView({
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
+                      readOnly={isEmailVerifiedForCurrent}
                       placeholder="owner@company.com"
-                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none transition"
+                      className={`w-full pl-9 pr-3 py-2.5 border rounded-xl text-sm font-medium outline-none transition ${
+                        isEmailVerifiedForCurrent
+                          ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 cursor-not-allowed'
+                          : 'bg-slate-50 border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100'
+                      }`}
                       required
                     />
                   </div>
@@ -623,22 +893,172 @@ export default function CompanyRegisterView({
                   </div>
                 </div>
               </div>
+
+              {/* Mandatory Email Verification Card */}
+              <div
+                className={`p-4 rounded-2xl border space-y-3 transition ${
+                  isEmailVerifiedForCurrent
+                    ? 'bg-emerald-50 border-emerald-200'
+                    : verificationStatus === 'sent'
+                    ? 'bg-indigo-50/80 border-indigo-200'
+                    : 'bg-amber-50/70 border-amber-200'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    {isEmailVerifiedForCurrent ? (
+                      <MailCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <Mail className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    )}
+                    <div>
+                      <p
+                        className={`text-xs font-extrabold ${
+                          isEmailVerifiedForCurrent
+                            ? 'text-emerald-900'
+                            : verificationStatus === 'sent'
+                            ? 'text-indigo-950'
+                            : 'text-amber-950'
+                        }`}
+                      >
+                        {isEmailVerifiedForCurrent
+                          ? 'Official Email Verified'
+                          : verificationStatus === 'sent'
+                          ? 'Check Your Inbox to Verify'
+                          : 'Email Verification Required'}
+                      </p>
+                      <p
+                        className={`text-[11px] mt-0.5 leading-relaxed ${
+                          isEmailVerifiedForCurrent
+                            ? 'text-emerald-800'
+                            : verificationStatus === 'sent'
+                            ? 'text-indigo-800'
+                            : 'text-amber-800'
+                        }`}
+                      >
+                        {isEmailVerifiedForCurrent
+                          ? `Verified as ${verifiedEmail}. You can now complete company registration.`
+                          : verificationStatus === 'sent'
+                          ? `Click the verification link sent to ${verifiedEmail}, then click "I've Verified My Email".`
+                          : 'You must verify ownership of your Official Email before creating a new company workspace.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {verificationStatus !== 'idle' && (
+                    <button
+                      type="button"
+                      onClick={handleResetVerification}
+                      className="text-[11px] font-bold text-slate-600 hover:text-slate-900 underline shrink-0 cursor-pointer"
+                    >
+                      Change Email
+                    </button>
+                  )}
+                </div>
+
+                {verificationError && (
+                  <div className="p-2.5 bg-white/90 border border-rose-200 rounded-xl text-rose-700 text-[11px] font-bold flex items-start gap-2">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{verificationError}</span>
+                  </div>
+                )}
+
+                {verificationNotice && !verificationError && verificationStatus !== 'verified' && (
+                  <div className="p-2.5 bg-white/80 border border-indigo-200 rounded-xl text-indigo-900 text-[11px] font-semibold">
+                    {verificationNotice}
+                  </div>
+                )}
+
+                {!isEmailVerifiedForCurrent && verificationStatus === 'idle' && (
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <button
+                      type="button"
+                      id="btn-send-company-verification"
+                      onClick={handleSendVerificationEmail}
+                      disabled={verificationBusy}
+                      className="flex-1 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{verificationBusy ? 'Sending...' : 'Send Verification Link'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="btn-verify-company-google"
+                      onClick={handleVerifyWithGoogle}
+                      disabled={verificationBusy}
+                      className="flex-1 py-2.5 px-4 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                        />
+                      </svg>
+                      <span>Verify with Google</span>
+                    </button>
+                  </div>
+                )}
+
+                {!isEmailVerifiedForCurrent && verificationStatus === 'sent' && (
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <button
+                      type="button"
+                      id="btn-check-company-verification"
+                      onClick={handleCheckEmailVerified}
+                      disabled={verificationBusy}
+                      className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${verificationBusy ? 'animate-spin' : ''}`} />
+                      <span>{verificationBusy ? 'Checking...' : "I've Verified My Email"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleResendVerification}
+                      disabled={verificationBusy || resendCooldown > 0}
+                      className="py-2.5 px-4 bg-white hover:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend Email'}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={isSubmitting || isDuplicateUserId}
-              className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-extrabold text-sm rounded-xl transition shadow-md cursor-pointer flex items-center justify-center gap-2"
-            >
-              {isSubmitting ? (
-                <span>Submitting Company...</span>
-              ) : (
-                <>
-                  <Building2 className="w-4 h-4" />
-                  <span>Submit Company for Approval</span>
-                </>
+            <div className="space-y-2">
+              <button
+                type="submit"
+                disabled={isSubmitting || isDuplicateUserId || !isEmailVerifiedForCurrent}
+                className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-extrabold text-sm rounded-xl transition shadow-md cursor-pointer flex items-center justify-center gap-2"
+              >
+                {isSubmitting ? (
+                  <span>Submitting Company...</span>
+                ) : (
+                  <>
+                    <Building2 className="w-4 h-4" />
+                    <span>Submit Company for Approval</span>
+                  </>
+                )}
+              </button>
+              {!isEmailVerifiedForCurrent && (
+                <p className="text-center text-[11px] font-semibold text-amber-700">
+                  Complete email verification above to enable company creation.
+                </p>
               )}
-            </button>
+            </div>
           </form>
         </motion.div>
       </div>
