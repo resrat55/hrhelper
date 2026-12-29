@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "app.netlify.hrhelpers.twa",
+    "sha256_cert_fingerprints": ["AC:D1:DD:1F:90:F1:10:CC:1E:18:55:D4:CB:28:88:76:98:11:D1:F9:E9:FF:BA:BD:FE:DD:EB:6A:DA:96:80:BA"]
+  }
+}]
