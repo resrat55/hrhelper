@@ -27,7 +27,7 @@ import {
   signInWithGooglePopup,
   signInWithGoogleRedirect,
   consumeGoogleRedirectResult,
-  shouldUseGoogleRedirect,
+  isAndroidWebView,
   isInIframe,
   getGoogleAuthErrorMessage,
   signUpWithFirebaseEmail,
@@ -648,13 +648,13 @@ export default function LoginView({
     resolveGoogleUserLogin(userToResolve);
   }, [pendingRedirectGoogleUser, directoryLoaded, redirectWaitTimedOut]);
 
-  // Google Sign-In with Firebase Auth (Popup on desktop/iframe, Redirect on Android WebView / APK)
+  // Google Sign-In with Firebase Auth (Popup default; redirect only when explicitly requested)
   const handleGoogleSignIn = async (forceRedirect = false) => {
     if (isGoogleSigningIn) return;
     setIsGoogleSigningIn(true);
     setErrorMsg(null);
     try {
-      if (forceRedirect || shouldUseGoogleRedirect()) {
+      if (forceRedirect) {
         await signInWithGoogleRedirect('login');
         return;
       }
@@ -1167,7 +1167,25 @@ export default function LoginView({
                     {isGoogleSigningIn ? 'Connecting to Google...' : 'Sign in with Google Firebase'}
                   </button>
 
-                  {!isInIframe() && (
+                  {!isInIframe() && isAndroidWebView() && (
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+                      <p className="font-bold">Using the Android app?</p>
+                      <p className="mt-0.5 text-amber-800">
+                        Embedded app browsers block Google sign-in popups and cross-site sessions. Use{' '}
+                        <span className="font-bold">Email &amp; Password</span> above for instant login, or open the app in Chrome to use Google Sign-In.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isGoogleSigningIn}
+                        onClick={() => handleGoogleSignIn(true)}
+                        className="mt-1.5 font-bold text-indigo-700 hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        Try redirect sign-in anyway
+                      </button>
+                    </div>
+                  )}
+
+                  {!isInIframe() && !isAndroidWebView() && (
                     <div className="text-center mt-2">
                       <button
                         type="button"
@@ -1175,7 +1193,7 @@ export default function LoginView({
                         onClick={() => handleGoogleSignIn(true)}
                         className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline disabled:opacity-50 cursor-pointer"
                       >
-                        Popup stuck in app? Sign in without popup
+                        Popup blocked? Try redirect sign-in
                       </button>
                     </div>
                   )}

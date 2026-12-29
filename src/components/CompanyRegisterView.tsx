@@ -44,7 +44,7 @@ import {
   signInWithGooglePopup,
   signInWithGoogleRedirect,
   consumeGoogleRedirectResult,
-  shouldUseGoogleRedirect,
+  isAndroidWebView,
   isInIframe,
   logOutFirebase,
 } from '../firebase';
@@ -417,7 +417,7 @@ export default function CompanyRegisterView({
     setVerificationNotice(null);
     setVerificationBusy(true);
     try {
-      if (forceRedirect || shouldUseGoogleRedirect()) {
+      if (forceRedirect) {
         try {
           localStorage.setItem(
             COMPANY_REG_DRAFT_KEY,
@@ -1099,6 +1099,16 @@ export default function CompanyRegisterView({
                   </div>
                 )}
 
+                {!isEmailVerifiedForCurrent && verificationStatus === 'idle' && !isInIframe() && isAndroidWebView() && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+                    <p className="font-bold">Using the Android app?</p>
+                    <p className="mt-0.5 text-amber-800">
+                      Embedded app browsers block Google popups and cross-site redirects. Use{' '}
+                      <span className="font-bold">Send Verification Link</span> above, or open in Chrome to verify with Google.
+                    </p>
+                  </div>
+                )}
+
                 {!isEmailVerifiedForCurrent && verificationStatus === 'idle' && !isInIframe() && (
                   <div className="text-right">
                     <button
@@ -1107,7 +1117,7 @@ export default function CompanyRegisterView({
                       onClick={() => handleVerifyWithGoogle(true)}
                       className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline disabled:opacity-50 cursor-pointer"
                     >
-                      Popup stuck in app? Verify with Google without popup
+                      Try Google redirect verification
                     </button>
                   </div>
                 )}
