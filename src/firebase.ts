@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   createUserWithEmailAndPassword,
@@ -525,7 +527,163 @@ export async function clearAllDbData(): Promise<void> {
   }
 }
 
-// Google Authentication
+// Google Authentication (Popup for desktop/iframe, Redirect for Android WebView / Web-to-APK)
+export const GOOGLE_REDIRECT_FLAG_KEY = 'chronospay_google_redirect_pending';
+export type GoogleRedirectOrigin = 'login' | 'company_register';
+
+export function isInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isAndroidWebView(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const hasWv = /;\s*wv\)/i.test(ua) || /\bwv\b/i.test(ua);
+  const isVersionChrome =
+    isAndroid && /Version\/\d+(\.\d+)?/i.test(ua) && /Chrome\/\d+/i.test(ua);
+  const hasBridge =
+    typeof (window as any).Capacitor !== 'undefined' ||
+    typeof (window as any).cordova !== 'undefined' ||
+    typeof (window as any).Android !== 'undefined' ||
+    typeof (window as any).ReactNativeWebView !== 'undefined';
+  return hasWv || isVersionChrome || hasBridge;
+}
+
+export function shouldUseGoogleRedirect(): boolean {
+  // Never redirect inside an iframe (e.g. AI Studio preview) where popups are required
+  return !isInIframe() && isAndroidWebView();
+}
+
+export function getGoogleAuthErrorMessage(errorCode?: string, errorMessage?: string): string {
+  const code = errorCode || '';
+  const msg = errorMessage || '';
+  if (code === 'auth/disallowed-useragent' || msg.includes('disallowed_useragent')) {
+    return 'Google blocks OAuth inside this embedded app browser. Please sign in with your Email & Password, or open the app in Chrome.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This app domain is not authorized in Firebase Console (Authentication → Settings → Authorized domains). Please add it or sign in with Email & Password.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google Sign-In is not enabled in Firebase Console (Authentication → Sign-in method). Please enable Google or sign in with Email & Password.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting to Google. Please check your internet connection and try again.';
+  }
+  return msg || 'Google Sign-In could not be completed. Please try again or use Email & Password.';
+}
+
+let cachedRedirectPromise: Promise<{ user: User | null; error?: any }> | null = null;
+
+function getRedirectResultOnce(): Promise<{ user: User | null; error?: any }> {
+  if (!cachedRedirectPromise) {
+    cachedRedirectPromise = getRedirectResult(auth)
+      .then((res) => ({ user: res?.user || null }))
+      .catch((error) => ({ user: null, error }));
+  }
+  return cachedRedirectPromise;
+}
+
+export function getPendingGoogleRedirectOrigin(): GoogleRedirectOrigin | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = localStorage.getItem(GOOGLE_REDIRECT_FLAG_KEY);
+    return val === 'login' || val === 'company_register' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingGoogleRedirectOrigin(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(GOOGLE_REDIRECT_FLAG_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function signInWithGoogleRedirect(origin: GoogleRedirectOrigin = 'login'): Promise<void> {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(GOOGLE_REDIRECT_FLAG_KEY, origin);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  cachedRedirectPromise = null;
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function consumeGoogleRedirectResult(
+  expectedOrigin: GoogleRedirectOrigin
+): Promise<{
+  status: 'none' | 'success' | 'empty' | 'error';
+  user?: User;
+  message?: string;
+}> {
+  const pendingOrigin = getPendingGoogleRedirectOrigin();
+  const { user, error } = await getRedirectResultOnce();
+
+  if (pendingOrigin && pendingOrigin !== expectedOrigin) {
+    return { status: 'none' };
+  }
+
+  if (error) {
+    if (pendingOrigin === expectedOrigin) {
+      clearPendingGoogleRedirectOrigin();
+    }
+    const code = error?.code || '';
+    const msg = error?.message || String(error || '');
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/user-cancelled' ||
+      code === 'auth/cancelled-popup-request'
+    ) {
+      return { status: 'none' };
+    }
+    return { status: 'error', message: getGoogleAuthErrorMessage(code, msg) };
+  }
+
+  if (user) {
+    if (pendingOrigin === expectedOrigin) {
+      clearPendingGoogleRedirectOrigin();
+    }
+    return { status: 'success', user };
+  }
+
+  // Fallback: some WebViews lose the redirect result token due to storage partitioning even after signing in
+  if (pendingOrigin === expectedOrigin) {
+    try {
+      if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady();
+      }
+    } catch {
+      // ignore
+    }
+    const current = auth.currentUser;
+    const isGoogleUser = Boolean(
+      current?.providerData?.some((p) => p?.providerId === 'google.com')
+    );
+    clearPendingGoogleRedirectOrigin();
+    if (current && isGoogleUser) {
+      return { status: 'success', user: current };
+    }
+    return {
+      status: 'empty',
+      message:
+        'Google Sign-In did not return a session inside this app browser. Please sign in with your Email & Password, or open the app in Chrome.',
+    };
+  }
+
+  return { status: 'none' };
+}
+
 export async function signInWithGooglePopup(): Promise<User | null> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
@@ -548,6 +706,15 @@ export async function signInWithGooglePopup(): Promise<User | null> {
     ) {
       console.info('Google Sign-In popup was closed, cancelled, or superseded:', errorMessage || errorCode);
       return null;
+    }
+
+    if (
+      errorCode === 'auth/disallowed-useragent' ||
+      errorCode === 'auth/unauthorized-domain' ||
+      errorCode === 'auth/operation-not-allowed' ||
+      errorCode === 'auth/network-request-failed'
+    ) {
+      throw new Error(getGoogleAuthErrorMessage(errorCode, errorMessage));
     }
 
     console.warn('Google Sign-In notice:', errorMessage || error);

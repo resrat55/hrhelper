@@ -25,6 +25,11 @@ import { Employee, AuthUser, AssignedManager, AssignedBoss, Company, PlatformAdm
 import { DEFAULT_EXECUTIVE_ACCOUNT, DEFAULT_MANAGERS, INITIAL_BOSSES, DEMO_MANAGER_EMAILS, PRIMARY_PLATFORM_ADMIN_EMAIL } from '../utils';
 import {
   signInWithGooglePopup,
+  signInWithGoogleRedirect,
+  consumeGoogleRedirectResult,
+  shouldUseGoogleRedirect,
+  isInIframe,
+  getGoogleAuthErrorMessage,
   signUpWithFirebaseEmail,
   signInWithFirebaseEmail,
   sendFirebaseEmailVerification,
@@ -41,6 +46,7 @@ interface LoginViewProps {
   companies?: Company[];
   platformAdmins?: PlatformAdmin[];
   companiesLoaded?: boolean;
+  directoryLoaded?: boolean;
   authNotice?: string | null;
   onClearAuthNotice?: () => void;
   onLogin: (user: AuthUser) => void;
@@ -62,6 +68,7 @@ export default function LoginView({
   companies = [],
   platformAdmins = [],
   companiesLoaded = false,
+  directoryLoaded = false,
   authNotice = null,
   onClearAuthNotice,
   onLogin,
@@ -78,6 +85,8 @@ export default function LoginView({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
+  const [pendingRedirectGoogleUser, setPendingRedirectGoogleUser] = useState<FirebaseUser | null>(null);
+  const [redirectWaitTimedOut, setRedirectWaitTimedOut] = useState(false);
 
   // Register state
   const [regName, setRegName] = useState('');
@@ -495,114 +504,171 @@ export default function LoginView({
     }
   };
 
-  // Google Sign-In with Firebase Auth
-  const handleGoogleSignIn = async () => {
+  // Shared role resolution for Google Sign-In (both popup and WebView redirect)
+  const resolveGoogleUserLogin = async (user: FirebaseUser) => {
+    const userEmail = user.email?.toLowerCase().trim() || '';
+    const displayName = user.displayName || 'Google User';
+    const isVerified = user.emailVerified;
+
+    // 0. Check registered Platform Admins (no hardcoded primary bypass)
+    const matchedPlatformAdmin = platformAdmins.find(
+      (a) => a.email.toLowerCase().trim() === userEmail
+    );
+    if (matchedPlatformAdmin) {
+      onLogin({
+        id: user.uid,
+        name: displayName || matchedPlatformAdmin.name || 'Platform Administrator',
+        email: userEmail,
+        role: 'platform_admin',
+        emailVerified: isVerified,
+      });
+      setIsGoogleSigningIn(false);
+      return;
+    }
+
+    // 1. Check Company Owner / Boss
+    const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === userEmail);
+    if (matchedBoss) {
+      const check = checkCompanyAllowed(matchedBoss.companyId);
+      if (!check.allowed) {
+        setErrorMsg(check.message || 'Company access unavailable.');
+        setIsGoogleSigningIn(false);
+        return;
+      }
+      onLogin({
+        id: user.uid,
+        name: displayName || matchedBoss.name || 'Company Owner',
+        email: userEmail,
+        role: 'boss',
+        companyId: matchedBoss.companyId,
+        companyUserId: matchedBoss.companyUserId || check.company?.companyUserId,
+        emailVerified: isVerified,
+      });
+      setIsGoogleSigningIn(false);
+      return;
+    }
+
+    // 2. Check Operations Manager
+    const matchedManager = managers.find(
+      (m) => m.email.toLowerCase().trim() === userEmail
+    );
+    if (matchedManager) {
+      const check = checkCompanyAllowed(matchedManager.companyId);
+      if (!check.allowed) {
+        setErrorMsg(check.message || 'Company access unavailable.');
+        setIsGoogleSigningIn(false);
+        return;
+      }
+      onLogin({
+        id: user.uid,
+        name: displayName || matchedManager.name || 'Operations Manager',
+        email: userEmail,
+        role: 'manager',
+        companyId: matchedManager.companyId,
+        companyUserId: matchedManager.companyUserId || check.company?.companyUserId,
+        emailVerified: isVerified,
+      });
+      setIsGoogleSigningIn(false);
+      return;
+    }
+
+    // 3. Check Employee
+    const matchedEmployee = employees.find((emp) => emp.email?.toLowerCase().trim() === userEmail);
+    if (matchedEmployee) {
+      const check = checkCompanyAllowed(matchedEmployee.companyId);
+      if (!check.allowed) {
+        setErrorMsg(check.message || 'Company access unavailable.');
+        setIsGoogleSigningIn(false);
+        return;
+      }
+      onLogin({
+        id: user.uid,
+        name: matchedEmployee.name,
+        email: matchedEmployee.email,
+        role: 'employee',
+        employeeId: matchedEmployee.id,
+        companyId: matchedEmployee.companyId,
+        companyUserId: matchedEmployee.companyUserId || check.company?.companyUserId,
+        emailVerified: isVerified,
+      });
+      setIsGoogleSigningIn(false);
+      return;
+    }
+
+    // 4. Orphaned/deleted or unregistered Google account — sign out immediately
+    await logOutFirebase().catch(() => {});
+    setErrorMsg(
+      'This account has been removed or is not registered under any active company. Please register under your company using the "Employee Register" tab and your Company User ID, or create a new company below.'
+    );
+    setIsGoogleSigningIn(false);
+  };
+
+  // Consume Google redirect result on mount (used inside Android WebView / Web-to-APK)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await consumeGoogleRedirectResult('login');
+        if (!active) return;
+        if (res.status === 'success' && res.user) {
+          setIsGoogleSigningIn(true);
+          setErrorMsg(null);
+          setPendingRedirectGoogleUser(res.user);
+        } else if (res.status === 'error' || res.status === 'empty') {
+          setErrorMsg(
+            res.message ||
+              'Google Sign-In could not complete in this app browser. Please sign in with Email & Password.'
+          );
+          setIsGoogleSigningIn(false);
+        }
+      } catch (err: any) {
+        if (!active) return;
+        setErrorMsg(getGoogleAuthErrorMessage(err?.code, err?.message));
+        setIsGoogleSigningIn(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Wait up to 4s for Firestore directory to load before resolving a redirect Google user
+  useEffect(() => {
+    if (!pendingRedirectGoogleUser || directoryLoaded) return;
+    const timer = setTimeout(() => setRedirectWaitTimedOut(true), 4000);
+    return () => clearTimeout(timer);
+  }, [pendingRedirectGoogleUser, directoryLoaded]);
+
+  useEffect(() => {
+    if (!pendingRedirectGoogleUser) return;
+    if (!directoryLoaded && !redirectWaitTimedOut) return;
+    const userToResolve = pendingRedirectGoogleUser;
+    setPendingRedirectGoogleUser(null);
+    setRedirectWaitTimedOut(false);
+    resolveGoogleUserLogin(userToResolve);
+  }, [pendingRedirectGoogleUser, directoryLoaded, redirectWaitTimedOut]);
+
+  // Google Sign-In with Firebase Auth (Popup on desktop/iframe, Redirect on Android WebView / APK)
+  const handleGoogleSignIn = async (forceRedirect = false) => {
     if (isGoogleSigningIn) return;
     setIsGoogleSigningIn(true);
     setErrorMsg(null);
     try {
+      if (forceRedirect || shouldUseGoogleRedirect()) {
+        await signInWithGoogleRedirect('login');
+        return;
+      }
       const user = await signInWithGooglePopup();
       if (!user) {
         setIsGoogleSigningIn(false);
         return;
       }
-      const userEmail = user.email?.toLowerCase().trim() || '';
-      const displayName = user.displayName || 'Google User';
-      const isVerified = user.emailVerified;
-
-      // 0. Check registered Platform Admins (no hardcoded primary bypass)
-      const matchedPlatformAdmin = platformAdmins.find(
-        (a) => a.email.toLowerCase().trim() === userEmail
-      );
-      if (matchedPlatformAdmin) {
-        onLogin({
-          id: user.uid,
-          name: displayName || matchedPlatformAdmin.name || 'Platform Administrator',
-          email: userEmail,
-          role: 'platform_admin',
-          emailVerified: isVerified,
-        });
-        setIsGoogleSigningIn(false);
-        return;
-      }
-
-      // 1. Check Company Owner / Boss
-      const matchedBoss = bosses.find((b) => b.email.toLowerCase().trim() === userEmail);
-      if (matchedBoss) {
-        const check = checkCompanyAllowed(matchedBoss.companyId);
-        if (!check.allowed) {
-          setErrorMsg(check.message || 'Company access unavailable.');
-          setIsGoogleSigningIn(false);
-          return;
-        }
-        onLogin({
-          id: user.uid,
-          name: displayName || matchedBoss.name || 'Company Owner',
-          email: userEmail,
-          role: 'boss',
-          companyId: matchedBoss.companyId,
-          companyUserId: matchedBoss.companyUserId || check.company?.companyUserId,
-          emailVerified: isVerified,
-        });
-        setIsGoogleSigningIn(false);
-        return;
-      }
-
-      // 2. Check Operations Manager
-      const matchedManager = managers.find(
-        (m) => m.email.toLowerCase().trim() === userEmail
-      );
-      if (matchedManager) {
-        const check = checkCompanyAllowed(matchedManager.companyId);
-        if (!check.allowed) {
-          setErrorMsg(check.message || 'Company access unavailable.');
-          setIsGoogleSigningIn(false);
-          return;
-        }
-        onLogin({
-          id: user.uid,
-          name: displayName || matchedManager.name || 'Operations Manager',
-          email: userEmail,
-          role: 'manager',
-          companyId: matchedManager.companyId,
-          companyUserId: matchedManager.companyUserId || check.company?.companyUserId,
-          emailVerified: isVerified,
-        });
-        setIsGoogleSigningIn(false);
-        return;
-      }
-
-      // 3. Check Employee
-      const matchedEmployee = employees.find((emp) => emp.email?.toLowerCase().trim() === userEmail);
-      if (matchedEmployee) {
-        const check = checkCompanyAllowed(matchedEmployee.companyId);
-        if (!check.allowed) {
-          setErrorMsg(check.message || 'Company access unavailable.');
-          setIsGoogleSigningIn(false);
-          return;
-        }
-        onLogin({
-          id: user.uid,
-          name: matchedEmployee.name,
-          email: matchedEmployee.email,
-          role: 'employee',
-          employeeId: matchedEmployee.id,
-          companyId: matchedEmployee.companyId,
-          companyUserId: matchedEmployee.companyUserId || check.company?.companyUserId,
-          emailVerified: isVerified,
-        });
-        setIsGoogleSigningIn(false);
-        return;
-      }
-
-      // 4. Orphaned/deleted or unregistered Google account — sign out immediately
-      await logOutFirebase().catch(() => {});
+      await resolveGoogleUserLogin(user);
+    } catch (err: any) {
       setErrorMsg(
-        'This account has been removed or is not registered under any active company. Please register under your company using the "Employee Register" tab and your Company User ID, or create a new company below.'
+        err?.message ||
+          'Google Sign-In was cancelled or interrupted. You can also sign in with email and password.'
       );
-      setIsGoogleSigningIn(false);
-    } catch {
-      setErrorMsg('Google Sign-In was cancelled or interrupted. You can also sign in with email and password.');
       setIsGoogleSigningIn(false);
     }
   };
@@ -1077,7 +1143,7 @@ export default function LoginView({
                     type="button"
                     id="google-sign-in-btn"
                     disabled={isGoogleSigningIn}
-                    onClick={handleGoogleSignIn}
+                    onClick={() => handleGoogleSignIn(false)}
                     className="w-full py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition flex items-center justify-center gap-2.5 cursor-pointer"
                   >
                     <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -1100,6 +1166,19 @@ export default function LoginView({
                     </svg>
                     {isGoogleSigningIn ? 'Connecting to Google...' : 'Sign in with Google Firebase'}
                   </button>
+
+                  {!isInIframe() && (
+                    <div className="text-center mt-2">
+                      <button
+                        type="button"
+                        disabled={isGoogleSigningIn}
+                        onClick={() => handleGoogleSignIn(true)}
+                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        Popup stuck in app? Sign in without popup
+                      </button>
+                    </div>
+                  )}
                 </form>
               ) : (
                 /* EMPLOYEE REGISTRATION FORM WITH COMPANY USER ID & EMAIL VERIFICATION */

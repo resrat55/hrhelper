@@ -42,8 +42,14 @@ import {
   sendFirebaseEmailVerification,
   refreshVerifiedAuthSession,
   signInWithGooglePopup,
+  signInWithGoogleRedirect,
+  consumeGoogleRedirectResult,
+  shouldUseGoogleRedirect,
+  isInIframe,
   logOutFirebase,
 } from '../firebase';
+
+const COMPANY_REG_DRAFT_KEY = 'chronospay_company_reg_draft';
 
 interface CompanyRegisterViewProps {
   existingCompanies: Company[];
@@ -347,12 +353,93 @@ export default function CompanyRegisterView({
     }
   };
 
-  const handleVerifyWithGoogle = async () => {
+  // Restore non-password draft and consume Google verification redirect result on mount
+  useEffect(() => {
+    let active = true;
+    try {
+      const rawDraft = localStorage.getItem(COMPANY_REG_DRAFT_KEY);
+      if (rawDraft) {
+        const draft = JSON.parse(rawDraft);
+        if (draft.name) setName(draft.name);
+        if (draft.selectedCountryCode) setSelectedCountryCode(draft.selectedCountryCode);
+        if (draft.localPhone) setLocalPhone(draft.localPhone);
+        if (draft.email) setEmail(draft.email);
+        if (draft.ownerName) setOwnerName(draft.ownerName);
+        if (draft.address) setAddress(draft.address);
+        if (draft.description) setDescription(draft.description);
+        if (draft.customSuffix) setCustomSuffix(draft.customSuffix);
+        if (draft.currencyCode) {
+          setCurrencyCode(draft.currencyCode);
+          setUserManuallyPickedCurrency(Boolean(draft.userManuallyPickedCurrency));
+        }
+      }
+    } catch {
+      // ignore corrupted draft
+    }
+
+    (async () => {
+      try {
+        const res = await consumeGoogleRedirectResult('company_register');
+        if (!active) return;
+        if (res.status === 'success' && res.user) {
+          localStorage.removeItem(COMPANY_REG_DRAFT_KEY);
+          if (!res.user.email || !res.user.emailVerified) {
+            setVerificationError('Your Google account does not have a verified email address.');
+            await logOutFirebase().catch(() => {});
+            return;
+          }
+          await res.user.getIdToken(true);
+          if (res.user.displayName) {
+            setOwnerName((prev) => prev.trim() ? prev : res.user!.displayName || '');
+          }
+          markVerified(res.user.email, res.user.uid);
+        } else if (res.status === 'error' || res.status === 'empty') {
+          localStorage.removeItem(COMPANY_REG_DRAFT_KEY);
+          setVerificationError(
+            res.message || 'Google verification could not complete inside this app browser.'
+          );
+        }
+      } catch (err: any) {
+        if (!active) return;
+        localStorage.removeItem(COMPANY_REG_DRAFT_KEY);
+        setVerificationError(err?.message || 'Google email verification failed. Please try again.');
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleVerifyWithGoogle = async (forceRedirect = false) => {
     setError(null);
     setVerificationError(null);
     setVerificationNotice(null);
     setVerificationBusy(true);
     try {
+      if (forceRedirect || shouldUseGoogleRedirect()) {
+        try {
+          localStorage.setItem(
+            COMPANY_REG_DRAFT_KEY,
+            JSON.stringify({
+              name,
+              selectedCountryCode,
+              localPhone,
+              email,
+              ownerName,
+              address,
+              description,
+              customSuffix,
+              currencyCode,
+              userManuallyPickedCurrency,
+            })
+          );
+        } catch {
+          // ignore storage errors
+        }
+        await signInWithGoogleRedirect('company_register');
+        return;
+      }
       const user = await signInWithGooglePopup();
       if (!user) {
         setVerificationError('Google verification was cancelled or blocked. Please try again.');
@@ -985,7 +1072,7 @@ export default function CompanyRegisterView({
                     <button
                       type="button"
                       id="btn-verify-company-google"
-                      onClick={handleVerifyWithGoogle}
+                      onClick={() => handleVerifyWithGoogle(false)}
                       disabled={verificationBusy}
                       className="flex-1 py-2.5 px-4 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
                     >
@@ -1000,7 +1087,7 @@ export default function CompanyRegisterView({
                         />
                         <path
                           fill="#FBBC05"
-                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.63z"
                         />
                         <path
                           fill="#EA4335"
@@ -1008,6 +1095,19 @@ export default function CompanyRegisterView({
                         />
                       </svg>
                       <span>Verify with Google</span>
+                    </button>
+                  </div>
+                )}
+
+                {!isEmailVerifiedForCurrent && verificationStatus === 'idle' && !isInIframe() && (
+                  <div className="text-right">
+                    <button
+                      type="button"
+                      disabled={verificationBusy}
+                      onClick={() => handleVerifyWithGoogle(true)}
+                      className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      Popup stuck in app? Verify with Google without popup
                     </button>
                   </div>
                 )}
