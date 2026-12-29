@@ -86,7 +86,6 @@ import {
   requestPasswordResetLink,
   provisionAndSendVerificationEmail,
   sendUserInvitationLink,
-  getPendingGoogleRedirectOrigin,
 } from './firebase';
 import {
   fetchHealth,
@@ -335,9 +334,7 @@ export default function App() {
   });
 
   // Auth Screen Toggle ('login' vs separate 'company_register' page)
-  const [authScreen, setAuthScreen] = useState<'login' | 'company_register'>(() =>
-    getPendingGoogleRedirectOrigin() === 'company_register' ? 'company_register' : 'login'
-  );
+  const [authScreen, setAuthScreen] = useState<'login' | 'company_register'>('login');
   const [copiedCompanyId, setCopiedCompanyId] = useState(false);
 
   // Multi-Tenant Companies Registry (Metadata only)
@@ -2228,13 +2225,6 @@ export default function App() {
         companies={companies}
         platformAdmins={platformAdmins}
         companiesLoaded={companiesLoaded}
-        directoryLoaded={
-          companiesLoaded &&
-          platformAdminsLoaded &&
-          bossesLoaded &&
-          managersLoaded &&
-          employeesLoaded
-        }
         authNotice={authNotice}
         onClearAuthNotice={() => setAuthNotice(null)}
         onLogin={handleLogin}
