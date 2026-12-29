@@ -184,6 +184,15 @@ export const deduplicateCompanies = (list: Company[]): Company[] => {
   return Array.from(map.values());
 };
 
+export const deduplicateExpenses = (list: CompanyExpense[]): CompanyExpense[] => {
+  const map = new Map<string, CompanyExpense>();
+  for (const ex of list) {
+    if (!ex || !ex.id) continue;
+    map.set(ex.id, ex);
+  }
+  return Array.from(map.values());
+};
+
 export default function App() {
   // Authenticated user state: AuthUser | null (login required)
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
@@ -367,7 +376,7 @@ export default function App() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return deduplicateExpenses(parsed);
       } catch {}
     }
     return [];
@@ -575,7 +584,7 @@ export default function App() {
     const unsubscribeExpenses = onExpensesChange(
       (firestoreExpenses) => {
         setIsDbLive(true);
-        setExpenses(firestoreExpenses || []);
+        setExpenses(deduplicateExpenses(firestoreExpenses || []));
       },
       (err) => console.warn('Expenses subscription notice:', err)
     );
@@ -2096,7 +2105,7 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
     await syncExpenseToDb(newExpense);
-    setExpenses((prev) => [newExpense, ...prev]);
+    setExpenses((prev) => deduplicateExpenses([newExpense, ...prev]));
   };
 
   const handleUpdateExpense = async (updated: CompanyExpense) => {
