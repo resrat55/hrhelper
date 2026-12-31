@@ -1,4 +1,5 @@
 export type ShiftType = 'Day' | 'Night';
+export type BreakMode = 'scheduled' | 'manual_checkbox';
 export type UserRole = 'platform_admin' | 'manager' | 'employee' | 'boss';
 export type CompanyStatus = 'pending' | 'approved' | 'suspended';
 
@@ -135,6 +136,7 @@ export interface Employee {
   dutyStartTime?: string; // fixed duty start time e.g. "09:00" (for part-time: used only for calculating overtime)
   dutyEndTime?: string; // fixed duty end time e.g. "18:00" (for part-time: used only for calculating overtime)
   breakTimeMinutes?: number; // Break time in minutes set by manager for part-time (default: 60)
+  breakMode?: BreakMode; // 'scheduled' = running break window method; 'manual_checkbox' = employee checkbox method (default checked)
   breakStartTime?: string; // Break period window start time (e.g. "12:00" for noon lunch or "17:00" for dinner)
   breakEndTime?: string; // Break period window end time (e.g. "14:00" for noon lunch or "19:00" for dinner)
   assignedShiftType?: ShiftType; // Assigned shift type (e.g. 'Day'); used with scheduled shift window
@@ -157,6 +159,7 @@ export interface Attendance {
   shiftType: ShiftType;
   hoursWorked: number;
   isLate?: boolean;
+  breakTaken?: boolean; // For 'manual_checkbox' mode: true/undefined deducts configured break hours, false skips deduction
 }
 
 export interface AdvanceRequest {

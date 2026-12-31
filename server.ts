@@ -198,10 +198,15 @@ function calculateEmployeeSalary(
     } else {
       const shift = detectShiftType(att.clockIn, att.clockOut);
       const assignedShift = (emp as any).assignedShiftType || detectShiftType((emp as any).dutyStartTime || '09:00', (emp as any).dutyEndTime || '18:00');
+      const breakMode = (emp as any).breakMode || 'scheduled';
       const breakMins = typeof (emp as any).breakTimeMinutes === 'number' ? (emp as any).breakTimeMinutes : 60;
       const breakHours = Math.max(0, breakMins / 60);
       let paidHours = hours;
-      if (shift === assignedShift && breakHours > 0) {
+      if (breakMode === 'manual_checkbox') {
+        if ((att as any).breakTaken !== false && breakHours > 0) {
+          paidHours = Math.max(0, hours - breakHours);
+        }
+      } else if (shift === assignedShift && breakHours > 0) {
         paidHours = Math.max(0, hours - breakHours);
       }
       paidTotalHours += paidHours;

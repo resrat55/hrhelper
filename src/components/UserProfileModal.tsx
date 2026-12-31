@@ -926,7 +926,8 @@ export default function UserProfileModal({
                       <span>Part-Time Shift & Break Time Configuration</span>
                     </h4>
                     <p className="text-[11px] text-slate-500 font-medium">
-                      Assigned {matchedEmployee.assignedShiftType || 'Day'} Shift · {Math.floor((matchedEmployee.breakTimeMinutes ?? 60) / 60)}h {(matchedEmployee.breakTimeMinutes ?? 60) % 60}m break duration
+                      Assigned {matchedEmployee.assignedShiftType || 'Day'} Shift · {Math.floor((matchedEmployee.breakTimeMinutes ?? 60) / 60)}h {(matchedEmployee.breakTimeMinutes ?? 60) % 60}m break ·{' '}
+                      {matchedEmployee.breakMode === 'manual_checkbox' ? 'Fixed Hours + Checkbox' : 'Auto Break Window'}
                     </p>
                   </div>
                 </div>
@@ -951,6 +952,22 @@ export default function UserProfileModal({
               {showBreakConfig && (
                 <div className="pt-2 border-t border-indigo-100 space-y-3 animate-in fade-in-50 duration-150">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1 sm:col-span-2">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        Active Break Time Method
+                      </span>
+                      <span className="font-extrabold text-indigo-700 text-xs block">
+                        {matchedEmployee.breakMode === 'manual_checkbox'
+                          ? 'Fixed Hours + Employee Checkbox'
+                          : 'Auto Break Window (Running)'}
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        {matchedEmployee.breakMode === 'manual_checkbox'
+                          ? 'A break checkbox appears when logging, editing, or checking out of attendance. It defaults to your most common selection from previous shifts (or checked initially) and can be toggled for each shift.'
+                          : 'Break hours are deducted automatically when your shift covers the scheduled break window.'}
+                      </p>
+                    </div>
+
                     <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
                       <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
                         Manager-Assigned Shift
@@ -964,7 +981,9 @@ export default function UserProfileModal({
                         {matchedEmployee.assignedShiftType || 'Day'} Shift
                       </span>
                       <p className="text-[10px] text-slate-500">
-                        Break deduction is applied exclusively when logging this shift type.
+                        {matchedEmployee.breakMode === 'manual_checkbox'
+                          ? 'Assigned working shift configured by your manager.'
+                          : 'Break deduction is applied exclusively when logging this shift type.'}
                       </p>
                     </div>
 
@@ -981,7 +1000,7 @@ export default function UserProfileModal({
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
+                    <div className={`p-3 rounded-xl bg-white border border-indigo-100 space-y-1 ${matchedEmployee.breakMode === 'manual_checkbox' ? 'sm:col-span-2' : ''}`}>
                       <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
                         Scheduled Shift Window
                       </span>
@@ -989,21 +1008,25 @@ export default function UserProfileModal({
                         {matchedEmployee.dutyStartTime || '09:00'} – {matchedEmployee.dutyEndTime || '18:00'}
                       </span>
                       <p className="text-[10px] text-slate-500">
-                        Working across set shift or day & night (e.g. 1 PM to 3 AM) counts break.
+                        {matchedEmployee.breakMode === 'manual_checkbox'
+                          ? 'Your scheduled working shift window configured by your manager.'
+                          : 'Working across set shift or day & night (e.g. 1 PM to 3 AM) counts break.'}
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                        Break Period Window
-                      </span>
-                      <span className="font-extrabold text-slate-800 text-xs font-mono block">
-                        {matchedEmployee.breakStartTime || '12:00'} – {matchedEmployee.breakEndTime || '14:00'}
-                      </span>
-                      <p className="text-[10px] text-slate-500">
-                        Leaving early before noon window (e.g. 1 PM) skips break deduction.
-                      </p>
-                    </div>
+                    {matchedEmployee.breakMode !== 'manual_checkbox' && (
+                      <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-1">
+                        <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                          Break Period Window
+                        </span>
+                        <span className="font-extrabold text-slate-800 text-xs font-mono block">
+                          {matchedEmployee.breakStartTime || '12:00'} – {matchedEmployee.breakEndTime || '14:00'}
+                        </span>
+                        <p className="text-[10px] text-slate-500">
+                          Leaving early before noon window (e.g. 1 PM) skips break deduction.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

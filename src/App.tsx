@@ -14,7 +14,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, Company, PlatformAdmin, CompanyExpense } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, PlatformAdmin, CompanyExpense } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
@@ -796,7 +796,8 @@ export default function App() {
     breakTimeMinutes: number = 60,
     assignedShiftType?: ShiftType,
     breakStartTime?: string,
-    breakEndTime?: string
+    breakEndTime?: string,
+    breakMode: BreakMode = 'scheduled'
   ) => {
     const safeName = name?.trim() || 'Staff Member';
     const trimmedEmail = (email || '').trim().toLowerCase();
@@ -840,6 +841,7 @@ export default function App() {
       dutyStartTime: dutyStartTime || '09:00',
       dutyEndTime: dutyEndTime || '18:00',
       breakTimeMinutes: typeof breakTimeMinutes === 'number' ? breakTimeMinutes : 60,
+      breakMode: breakMode === 'manual_checkbox' ? 'manual_checkbox' : 'scheduled',
       breakStartTime: breakStartTime || undefined,
       breakEndTime: breakEndTime || undefined,
       assignedShiftType: inviterShift,
@@ -883,6 +885,7 @@ export default function App() {
       dutyStartTime: '09:00',
       dutyEndTime: '18:00',
       breakTimeMinutes: 60,
+      breakMode: 'scheduled',
       assignedShiftType: 'Day',
     };
     setEmployees((prev) => [...prev, newEmp]);
@@ -905,7 +908,8 @@ export default function App() {
     breakTimeMinutes: number = 60,
     assignedShiftType?: ShiftType,
     breakStartTime?: string,
-    breakEndTime?: string
+    breakEndTime?: string,
+    breakMode?: BreakMode
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) => {
@@ -927,6 +931,7 @@ export default function App() {
             dutyStartTime: dutyStartTime || '09:00',
             dutyEndTime: dutyEndTime || '18:00',
             breakTimeMinutes: finalBreakMins,
+            breakMode: breakMode || emp.breakMode || 'scheduled',
             breakStartTime: breakStartTime || emp.breakStartTime || undefined,
             breakEndTime: breakEndTime || emp.breakEndTime || undefined,
             assignedShiftType: computedAssignedShift,
@@ -1007,7 +1012,8 @@ export default function App() {
     breakTimeMinutes?: number,
     assignedShiftType?: ShiftType,
     breakStartTime?: string,
-    breakEndTime?: string
+    breakEndTime?: string,
+    breakMode?: BreakMode
   ) => {
     setEmployees((prev) => {
       const updated = prev.map((emp) => {
@@ -1027,6 +1033,7 @@ export default function App() {
           dutyStartTime: dutyStartTime || '09:00',
           dutyEndTime: dutyEndTime || '18:00',
           breakTimeMinutes: finalBreakMins,
+          breakMode: breakMode !== undefined ? breakMode : (emp.breakMode || 'scheduled'),
           breakStartTime: breakStartTime !== undefined ? breakStartTime : emp.breakStartTime,
           breakEndTime: breakEndTime !== undefined ? breakEndTime : emp.breakEndTime,
           assignedShiftType: computedAssignedShift,
@@ -1043,7 +1050,8 @@ export default function App() {
     employeeId: string,
     date: string,
     clockIn: string,
-    clockOut: string
+    clockOut: string,
+    breakTaken?: boolean
   ): { success: boolean; message: string } => {
     const sameDayShifts = attendances.filter(
       (a) => a.employeeId === employeeId && a.date === date
@@ -1068,6 +1076,9 @@ export default function App() {
       clockOut,
       shiftType,
       hoursWorked,
+      ...(empRecord?.breakMode === 'manual_checkbox'
+        ? { breakTaken: breakTaken !== false }
+        : {}),
     };
     setAttendances((prev) => {
       const currentSameDay = prev.filter(
@@ -1169,7 +1180,8 @@ export default function App() {
   // 4c. Quick Check-Out Button Handler (automatically saves attendance & prevents same-day time overlap)
   const handleCheckOut = (
     employeeId: string,
-    customClockOut?: string
+    customClockOut?: string,
+    breakTaken?: boolean
   ): { success: boolean; message: string } => {
     const emp = employees.find((e) => e.id === employeeId);
     if (!emp || !emp.activeCheckIn) {
@@ -1219,6 +1231,9 @@ export default function App() {
       clockOut: clockOutTime,
       shiftType,
       hoursWorked,
+      ...(emp.breakMode === 'manual_checkbox'
+        ? { breakTaken: breakTaken !== false }
+        : {}),
     };
 
     setAttendances((prev) => {
@@ -1246,7 +1261,8 @@ export default function App() {
     id: string,
     date: string,
     clockIn: string,
-    clockOut: string
+    clockOut: string,
+    breakTaken?: boolean
   ): { success: boolean; message: string } => {
     const existing = attendances.find((a) => a.id === id);
     if (!existing) {
@@ -1288,7 +1304,19 @@ export default function App() {
     setAttendances((prev) => {
       const updated = prev.map((att) =>
         att.id === id
-          ? { ...att, date, clockIn, clockOut, shiftType, hoursWorked }
+          ? {
+              ...att,
+              date,
+              clockIn,
+              clockOut,
+              shiftType,
+              hoursWorked,
+              ...(breakTaken !== undefined
+                ? { breakTaken }
+                : emp?.breakMode === 'manual_checkbox' && att.breakTaken === undefined
+                ? { breakTaken: true }
+                : {}),
+            }
           : att
       );
       const target = updated.find((a) => a.id === id);

@@ -75,6 +75,7 @@
         "dutyStartTime": { "type": "string", "maxLength": 10 },
         "dutyEndTime": { "type": "string", "maxLength": 10 },
         "breakTimeMinutes": { "type": "number" },
+        "breakMode": { "type": "string", "enum": ["scheduled", "manual_checkbox"] },
         "breakStartTime": { "type": "string", "maxLength": 10 },
         "breakEndTime": { "type": "string", "maxLength": 10 },
         "assignedShiftType": { "type": "string", "enum": ["Day", "Night"] },
@@ -100,7 +101,8 @@
         "clockOut": { "type": "string", "maxLength": 10 },
         "shiftType": { "type": "string", "enum": ["Day", "Night"] },
         "hoursWorked": { "type": "number" },
-        "isLate": { "type": "boolean" }
+        "isLate": { "type": "boolean" },
+        "breakTaken": { "type": "boolean" }
       },
       "required": ["id", "employeeId", "date", "clockIn", "clockOut", "shiftType", "hoursWorked"]
     },

@@ -1,4 +1,4 @@
-import { Employee, Attendance, AdvanceRequest, ShiftType, EmployeeNotification, DirectMessage, AssignedManager, AssignedBoss, PlatformAdmin } from './types';
+import { Employee, Attendance, AdvanceRequest, ShiftType, BreakMode, EmployeeNotification, DirectMessage, AssignedManager, AssignedBoss, PlatformAdmin } from './types';
 
 // Fresh Launch: No pre-seeded platform admins (first-time setup creates the admin account)
 export const PRIMARY_PLATFORM_ADMIN_EMAIL = 'proyocollection@gmail.com';
@@ -251,7 +251,8 @@ export function calculateShiftOverlapMinutes(
 export function calculateShiftBreakAndPaidHours(
   clockIn: string,
   clockOut: string,
-  employee: Employee
+  employee: Employee,
+  breakTaken?: boolean
 ): {
   rawHours: number;
   breakDeductedHours: number;
@@ -263,6 +264,7 @@ export function calculateShiftBreakAndPaidHours(
   breakWindowStart: string;
   breakWindowEnd: string;
   overlapHours: number;
+  breakMode: BreakMode;
 } {
   const rawHours = calculateHoursWorked(clockIn, clockOut);
   const shiftType = detectShiftType(clockIn, clockOut);
@@ -270,6 +272,7 @@ export function calculateShiftBreakAndPaidHours(
   const dutyEnd = employee.dutyEndTime || '18:00';
   const assignedShiftType = employee.assignedShiftType || detectShiftType(dutyStart, dutyEnd);
   const breakWindow = getEmployeeBreakWindow(employee);
+  const breakMode: BreakMode = employee.breakMode || 'scheduled';
 
   const isPartTime = (employee.employeeType || 'part-time') === 'part-time';
   if (!isPartTime) {
@@ -284,11 +287,12 @@ export function calculateShiftBreakAndPaidHours(
       breakWindowStart: breakWindow.breakWindowStart,
       breakWindowEnd: breakWindow.breakWindowEnd,
       overlapHours: 0,
+      breakMode,
     };
   }
 
   const breakMinutes = typeof employee.breakTimeMinutes === 'number' ? employee.breakTimeMinutes : 60;
-  const breakHours = Math.max(0, breakMinutes / 60);
+  const breakHours = Math.round(Math.max(0, breakMinutes / 60) * 100) / 100;
 
   if (breakHours <= 0 || rawHours <= 0) {
     return {
@@ -302,6 +306,42 @@ export function calculateShiftBreakAndPaidHours(
       breakWindowStart: breakWindow.breakWindowStart,
       breakWindowEnd: breakWindow.breakWindowEnd,
       overlapHours: 0,
+      breakMode,
+    };
+  }
+
+  // Method 2: Fixed Hours + Employee Checkbox (selected/checked by default -> deducts break hours; unchecked -> 0 deducted)
+  if (breakMode === 'manual_checkbox') {
+    const isBreakSelected = breakTaken !== false;
+    if (!isBreakSelected) {
+      return {
+        rawHours,
+        breakDeductedHours: 0,
+        paidHours: rawHours,
+        breakApplied: false,
+        breakReason: 'Break unchecked by employee (0h deducted)',
+        assignedShiftType,
+        shiftType,
+        breakWindowStart: breakWindow.breakWindowStart,
+        breakWindowEnd: breakWindow.breakWindowEnd,
+        overlapHours: 0,
+        breakMode,
+      };
+    }
+    const breakDeductedHours = Math.round(Math.min(rawHours, breakHours) * 100) / 100;
+    const paidHours = Math.round(Math.max(0, rawHours - breakHours) * 100) / 100;
+    return {
+      rawHours,
+      breakDeductedHours,
+      paidHours,
+      breakApplied: breakDeductedHours > 0,
+      breakReason: `${breakHours}h break deducted (checkbox selected: ${rawHours}h raw → ${paidHours}h paid)`,
+      assignedShiftType,
+      shiftType,
+      breakWindowStart: breakWindow.breakWindowStart,
+      breakWindowEnd: breakWindow.breakWindowEnd,
+      overlapHours: 0,
+      breakMode,
     };
   }
 
@@ -317,6 +357,7 @@ export function calculateShiftBreakAndPaidHours(
       breakWindowStart: breakWindow.breakWindowStart,
       breakWindowEnd: breakWindow.breakWindowEnd,
       overlapHours: rawHours,
+      breakMode,
     };
   }
 
@@ -337,6 +378,7 @@ export function calculateShiftBreakAndPaidHours(
       breakWindowStart: breakWindow.breakWindowStart,
       breakWindowEnd: breakWindow.breakWindowEnd,
       overlapHours,
+      breakMode,
     };
   }
 
@@ -372,6 +414,7 @@ export function calculateShiftBreakAndPaidHours(
       breakWindowStart: breakWindow.breakWindowStart,
       breakWindowEnd: breakWindow.breakWindowEnd,
       overlapHours,
+      breakMode,
     };
   }
 
@@ -388,6 +431,7 @@ export function calculateShiftBreakAndPaidHours(
       breakWindowStart: breakWindow.breakWindowStart,
       breakWindowEnd: breakWindow.breakWindowEnd,
       overlapHours,
+      breakMode,
     };
   }
 
@@ -407,6 +451,7 @@ export function calculateShiftBreakAndPaidHours(
     breakWindowStart: breakWindow.breakWindowStart,
     breakWindowEnd: breakWindow.breakWindowEnd,
     overlapHours,
+    breakMode,
   };
 }
 
@@ -421,6 +466,7 @@ export function calculateFullTimeShiftMetrics(
   let clockIn: string;
   let clockOutVal: string;
   let dateVal: string | undefined;
+  let breakTakenVal: boolean | undefined;
 
   if (typeof employeeOrAtt === 'object' && 'clockIn' in employeeOrAtt && typeof clockInOrEmp === 'object') {
     // Called as (attendance, employee)
@@ -429,6 +475,7 @@ export function calculateFullTimeShiftMetrics(
     clockIn = att.clockIn;
     clockOutVal = att.clockOut;
     dateVal = att.date;
+    breakTakenVal = att.breakTaken;
   } else {
     // Called as (employee, clockIn, clockOut, dateStr)
     employee = employeeOrAtt as Employee;
@@ -505,7 +552,7 @@ export function calculateFullTimeShiftMetrics(
   const totalAdditionalPay = Math.round((overtimePay + nightBonusPay) * 100) / 100;
 
   // For part-time, also calculate break deduction metrics
-  const breakInfo = isPartTime ? calculateShiftBreakAndPaidHours(clockIn, clockOutVal, employee) : undefined;
+  const breakInfo = isPartTime ? calculateShiftBreakAndPaidHours(clockIn, clockOutVal, employee, breakTakenVal) : undefined;
 
   return {
     dutyStartTime: dutyStartStr,
@@ -564,6 +611,7 @@ export interface EmployeeSalarySummary {
   rawTotalHours: number; // Raw shift duration hours before break deduction
   totalBreakHours: number; // Total break hours deducted (for matching assigned shifts)
   breakTimeMinutes: number; // Configured break time per shift in minutes (default: 60)
+  breakMode: BreakMode; // Active break time deduction mode
   breakWindowStart?: string; // Active break period window start e.g. "12:00"
   breakWindowEnd?: string; // Active break period window end e.g. "14:00"
   assignedShiftType: ShiftType; // Assigned shift type for break deduction ('Day' | 'Night')
@@ -630,6 +678,7 @@ export function calculateEmployeeSalary(
   const dutyEnd = employee.dutyEndTime || '18:00';
   const assignedShiftType = employee.assignedShiftType || detectShiftType(dutyStart, dutyEnd);
   const breakTimeMinutes = typeof employee.breakTimeMinutes === 'number' ? employee.breakTimeMinutes : 60;
+  const breakMode: BreakMode = employee.breakMode || 'scheduled';
   const breakWindow = getEmployeeBreakWindow(employee);
 
   empAttendances.forEach((att) => {
@@ -655,8 +704,8 @@ export function calculateEmployeeSalary(
         unworkedShiftsCount++;
       }
     } else {
-      // Part-time employee: calculate break deduction for manager-assigned shift
-      const breakInfo = calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, employee);
+      // Part-time employee: calculate break deduction according to assigned breakMode
+      const breakInfo = calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, employee, att.breakTaken);
       totalHours += breakInfo.paidHours;
       totalBreakHours += breakInfo.breakDeductedHours;
 
@@ -715,6 +764,7 @@ export function calculateEmployeeSalary(
     rawTotalHours: Math.round(rawTotalHours * 100) / 100,
     totalBreakHours: Math.round(totalBreakHours * 100) / 100,
     breakTimeMinutes,
+    breakMode,
     breakWindowStart: breakWindow.breakWindowStart,
     breakWindowEnd: breakWindow.breakWindowEnd,
     assignedShiftType,
@@ -1141,4 +1191,51 @@ export function isEmployeeWorkingOnDate(
   return attendances.some((att) => att.employeeId === emp.id && att.date === todayStr);
 }
 
-
+// Determine the default break checkbox state for an employee based on their
+// most frequent (majority) choice across previous shifts with breakTaken recorded.
+// Defaults to true (checked) when there is no history or a tie.
+export function getDefaultBreakTakenForEmployee(
+  employeeId: string | undefined,
+  attendances: Attendance[]
+): {
+  defaultBreakTaken: boolean;
+  checkedCount: number;
+  uncheckedCount: number;
+  totalCount: number;
+  isFromHistory: boolean;
+} {
+  if (!employeeId) {
+    return {
+      defaultBreakTaken: true,
+      checkedCount: 0,
+      uncheckedCount: 0,
+      totalCount: 0,
+      isFromHistory: false,
+    };
+  }
+  let checkedCount = 0;
+  let uncheckedCount = 0;
+  for (const att of attendances) {
+    if (att.employeeId === employeeId && typeof att.breakTaken === 'boolean') {
+      if (att.breakTaken) checkedCount++;
+      else uncheckedCount++;
+    }
+  }
+  const totalCount = checkedCount + uncheckedCount;
+  if (totalCount === 0) {
+    return {
+      defaultBreakTaken: true,
+      checkedCount: 0,
+      uncheckedCount: 0,
+      totalCount: 0,
+      isFromHistory: false,
+    };
+  }
+  return {
+    defaultBreakTaken: checkedCount >= uncheckedCount,
+    checkedCount,
+    uncheckedCount,
+    totalCount,
+    isFromHistory: true,
+  };
+}
