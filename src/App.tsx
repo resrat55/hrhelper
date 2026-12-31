@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Briefcase,
@@ -15,6 +15,18 @@ import {
   Check,
   AlertTriangle,
   X,
+  MoreVertical,
+  Users,
+  Clock,
+  TrendingDown,
+  Receipt,
+  Calendar,
+  Mail,
+  Megaphone,
+  BarChart3,
+  DollarSign,
+  MessageSquare,
+  LayoutDashboard,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, PlatformAdmin, CompanyExpense, CompanyAnnouncement, AnnouncementPriority, AnnouncementComment } from './types';
 import {
@@ -46,13 +58,15 @@ import {
   parseTimeToMinutes,
   formatMinutesTo24h,
   formatCurrency,
+  detectAutoAbsences,
 } from './utils';
-import EmployeeView from './components/EmployeeView';
-import AdminView from './components/AdminView';
+import EmployeeView, { EmployeeSubTab } from './components/EmployeeView';
+import AdminView, { AdminSubTab } from './components/AdminView';
 import LoginView from './components/LoginView';
 import CompanyRegisterView from './components/CompanyRegisterView';
-import PlatformAdminView from './components/PlatformAdminView';
+import PlatformAdminView, { PlatformAdminSubTab } from './components/PlatformAdminView';
 import UserProfileModal from './components/UserProfileModal';
+import InfoTip from './components/InfoTip';
 import {
   subscribeToFirestore,
   syncEmployeeToDb,
@@ -401,6 +415,33 @@ export default function App() {
 
   // User Profile Modal State (Access to details & password reset)
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+
+  // Header 3-Dot Navigation Menu & Controlled Active Tabs
+  const [isFeaturesMenuOpen, setIsFeaturesMenuOpen] = useState(false);
+  const featuresMenuRef = useRef<HTMLDivElement | null>(null);
+  const [adminTab, setAdminTab] = useState<AdminSubTab>('dashboard');
+  const [employeeTab, setEmployeeTab] = useState<EmployeeSubTab>('dashboard');
+  const [platformAdminTab, setPlatformAdminTab] = useState<PlatformAdminSubTab>('dashboard');
+
+  useEffect(() => {
+    if (!isFeaturesMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (featuresMenuRef.current && !featuresMenuRef.current.contains(event.target as Node)) {
+        setIsFeaturesMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsFeaturesMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isFeaturesMenuOpen]);
 
   // Selected Simulated Employee ID for the Employee Workspace
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(() => {
@@ -2391,6 +2432,10 @@ export default function App() {
     } catch {
       // ignore
     }
+    setIsFeaturesMenuOpen(false);
+    setAdminTab('dashboard');
+    setEmployeeTab('dashboard');
+    setPlatformAdminTab('dashboard');
     setAuthUser(null);
     setAuthScreen('login');
   };
@@ -2460,14 +2505,248 @@ export default function App() {
     (e) => e.id === (authUser.employeeId || selectedEmployeeId)
   ) || (authUser.role === 'employee' ? undefined : companyEmployees[0]);
 
+  // Menu items & badge counts for the unified header 3-dot dropdown
+  const menuActiveEmployeesCount = companyEmployees.filter((e) => e.isApproved).length;
+  const menuPendingEmployeesCount = companyEmployees.filter((e) => !e.isApproved).length;
+  const menuPendingAdvancesCount = companyAdvances.filter((a) => a.status === 'pending').length;
+  const menuUnreadAdminMessagesCount = authUser.role === 'boss'
+    ? companyMessages.filter((m) => m.recipientRole === 'boss' && !m.read).length
+    : companyMessages.filter((m) => m.recipientRole === 'manager' && !m.read).length;
+  const menuAutoAbsencesCount = (authUser.role === 'boss' || authUser.role === 'manager')
+    ? detectAutoAbsences(companyEmployees, companyAttendances, getLocalTodayDateStr(), {
+        lookbackDays: 14,
+        respectJoinDate: true,
+        includeToday: false,
+      }).length
+    : 0;
+  const menuEmpNotifs = currentEmployee
+    ? (Array.isArray(currentEmployee.notifications) && currentEmployee.notifications.length > 0
+        ? currentEmployee.notifications
+        : ensureEmployeeNotifications(currentEmployee))
+    : [];
+  const menuEmpUnreadNotifsCount = menuEmpNotifs.filter((n) => !n.read).length;
+  const menuEmpUnreadMessagesCount = currentEmployee
+    ? companyMessages.filter(
+        (m) =>
+          m.recipientRole === 'employee' &&
+          (!m.recipientId || m.recipientId === currentEmployee.id || m.recipientId === 'all') &&
+          !m.read
+      ).length
+    : 0;
+  const menuPendingCompaniesCount = companies.filter((c) => c.status === 'pending').length;
+
+  interface FeatureMenuItem {
+    id: string;
+    label: string;
+    icon: React.ReactNode;
+    active: boolean;
+    badge?: number;
+    badgeClass?: string;
+    onSelect: () => void;
+  }
+
+  const featureMenuItems: FeatureMenuItem[] = authUser.role === 'platform_admin'
+    ? [
+        {
+          id: 'dashboard',
+          label: 'Dashboard',
+          icon: <LayoutDashboard className="w-4 h-4 text-slate-700" />,
+          active: platformAdminTab === 'dashboard',
+          onSelect: () => setPlatformAdminTab('dashboard'),
+        },
+        {
+          id: 'companies',
+          label: 'Companies',
+          icon: <Building2 className="w-4 h-4 text-slate-600" />,
+          active: platformAdminTab === 'companies',
+          badge: menuPendingCompaniesCount > 0 ? menuPendingCompaniesCount : undefined,
+          badgeClass: 'bg-amber-500 text-white',
+          onSelect: () => setPlatformAdminTab('companies'),
+        },
+        {
+          id: 'admins',
+          label: 'Platform Admins',
+          icon: <ShieldCheck className="w-4 h-4 text-slate-600" />,
+          active: platformAdminTab === 'admins',
+          onSelect: () => setPlatformAdminTab('admins'),
+        },
+      ]
+    : authUser.role === 'employee'
+    ? [
+        {
+          id: 'dashboard',
+          label: 'Dashboard',
+          icon: <LayoutDashboard className="w-4 h-4 text-indigo-600" />,
+          active: employeeTab === 'dashboard',
+          onSelect: () => setEmployeeTab('dashboard'),
+        },
+        {
+          id: 'shifts',
+          label: 'Attendance & Shifts',
+          icon: <Clock className="w-4 h-4 text-indigo-600" />,
+          active: employeeTab === 'shifts',
+          onSelect: () => setEmployeeTab('shifts'),
+        },
+        {
+          id: 'advances',
+          label: 'Compensation & Advances',
+          icon: <DollarSign className="w-4 h-4 text-emerald-600" />,
+          active: employeeTab === 'advances',
+          onSelect: () => setEmployeeTab('advances'),
+        },
+        {
+          id: 'inbox',
+          label: 'Inbox & Notices',
+          icon: <MessageSquare className="w-4 h-4 text-slate-600" />,
+          active: employeeTab === 'inbox',
+          badge: menuEmpUnreadNotifsCount > 0 ? menuEmpUnreadNotifsCount : undefined,
+          badgeClass: 'bg-rose-500 text-white',
+          onSelect: () => {
+            setEmployeeTab('inbox');
+            if (currentEmployee) handleMarkNotificationsRead(currentEmployee.id);
+          },
+        },
+        {
+          id: 'announcements',
+          label: 'Announcements',
+          icon: <Megaphone className="w-4 h-4 text-indigo-600" />,
+          active: employeeTab === 'announcements',
+          badge: companyAnnouncements.length > 0 ? companyAnnouncements.length : undefined,
+          badgeClass: 'bg-indigo-100 text-indigo-700',
+          onSelect: () => setEmployeeTab('announcements'),
+        },
+        {
+          id: 'messages',
+          label: 'Message Manager',
+          icon: <Mail className="w-4 h-4 text-indigo-600" />,
+          active: employeeTab === 'messages',
+          badge: menuEmpUnreadMessagesCount > 0 ? menuEmpUnreadMessagesCount : undefined,
+          badgeClass: 'bg-rose-500 text-white',
+          onSelect: () => {
+            setEmployeeTab('messages');
+            if (currentEmployee) handleMarkMessagesRead('employee', currentEmployee.id);
+          },
+        },
+      ]
+    : [
+        {
+          id: 'dashboard',
+          label: 'Dashboard',
+          icon: <LayoutDashboard className={`w-4 h-4 ${authUser.role === 'boss' ? 'text-amber-600' : 'text-indigo-600'}`} />,
+          active: adminTab === 'dashboard',
+          onSelect: () => setAdminTab('dashboard'),
+        },
+        {
+          id: 'employees',
+          label: `Employee Directory (${menuActiveEmployeesCount})`,
+          icon: <Users className="w-4 h-4 text-indigo-600" />,
+          active: adminTab === 'employees',
+          onSelect: () => setAdminTab('employees'),
+        },
+        {
+          id: 'pending-approvals',
+          label: 'New Registrations',
+          icon: <Clock className="w-4 h-4 text-amber-600" />,
+          active: adminTab === 'pending-approvals',
+          badge: menuPendingEmployeesCount > 0 ? menuPendingEmployeesCount : undefined,
+          badgeClass: 'bg-amber-500 text-white',
+          onSelect: () => setAdminTab('pending-approvals'),
+        },
+        {
+          id: 'advances',
+          label: 'Advance Requests',
+          icon: <TrendingDown className="w-4 h-4 text-indigo-600" />,
+          active: adminTab === 'advances',
+          badge: menuPendingAdvancesCount > 0 ? menuPendingAdvancesCount : undefined,
+          badgeClass: 'bg-indigo-600 text-white',
+          onSelect: () => setAdminTab('advances'),
+        },
+        {
+          id: 'expenses',
+          label: `Other Costs (${companyExpenses.length})`,
+          icon: <Receipt className="w-4 h-4 text-teal-600" />,
+          active: adminTab === 'expenses',
+          onSelect: () => setAdminTab('expenses'),
+        },
+        {
+          id: 'absences',
+          label: 'Auto-Absence Tracker',
+          icon: <Calendar className="w-4 h-4 text-rose-600" />,
+          active: adminTab === 'absences',
+          badge: menuAutoAbsencesCount > 0 ? menuAutoAbsencesCount : undefined,
+          badgeClass: 'bg-rose-600 text-white',
+          onSelect: () => setAdminTab('absences'),
+        },
+        {
+          id: 'communications',
+          label: authUser.role === 'boss' ? 'Executive Comms to Manager' : 'Staff & Executive Messages',
+          icon: authUser.role === 'boss' ? <Crown className="w-4 h-4 text-amber-600" /> : <Mail className="w-4 h-4 text-indigo-600" />,
+          active: adminTab === 'communications',
+          badge: menuUnreadAdminMessagesCount > 0 ? menuUnreadAdminMessagesCount : undefined,
+          badgeClass: authUser.role === 'boss' ? 'bg-amber-600 text-white' : 'bg-rose-500 text-white',
+          onSelect: () => {
+            setAdminTab('communications');
+            handleMarkMessagesRead(authUser.role === 'boss' ? 'boss' : 'manager');
+          },
+        },
+        {
+          id: 'announcements',
+          label: 'Announcements',
+          icon: <Megaphone className={`w-4 h-4 ${authUser.role === 'boss' ? 'text-amber-600' : 'text-indigo-600'}`} />,
+          active: adminTab === 'announcements',
+          badge: companyAnnouncements.length > 0 ? companyAnnouncements.length : undefined,
+          badgeClass: authUser.role === 'boss' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-700',
+          onSelect: () => setAdminTab('announcements'),
+        },
+        {
+          id: 'reports',
+          label: 'Reports & Graphical Charts',
+          icon: <BarChart3 className="w-4 h-4 text-emerald-600" />,
+          active: adminTab === 'reports',
+          onSelect: () => setAdminTab('reports'),
+        },
+        ...(authUser.role === 'boss'
+          ? [
+              {
+                id: 'managers',
+                label: 'Operations Managers',
+                icon: <ShieldCheck className="w-4 h-4 text-amber-600" />,
+                active: adminTab === 'managers',
+                badge: companyManagers.length,
+                badgeClass: 'bg-amber-600 text-white',
+                onSelect: () => setAdminTab('managers'),
+              },
+              {
+                id: 'bosses',
+                label: 'Executive Bosses',
+                icon: <Crown className="w-4 h-4 text-amber-600" />,
+                active: adminTab === 'bosses',
+                badge: companyBosses.length,
+                badgeClass: 'bg-amber-600 text-white',
+                onSelect: () => setAdminTab('bosses'),
+              },
+            ]
+          : []),
+      ];
+
+  const hasUrgentMenuBadge =
+    authUser.role === 'platform_admin'
+      ? menuPendingCompaniesCount > 0
+      : authUser.role === 'employee'
+      ? menuEmpUnreadNotifsCount > 0 || menuEmpUnreadMessagesCount > 0
+      : menuPendingEmployeesCount > 0 ||
+        menuPendingAdvancesCount > 0 ||
+        menuUnreadAdminMessagesCount > 0 ||
+        menuAutoAbsencesCount > 0;
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900" id="app-root-layout">
       {/* Visual Navigation Header */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs" id="app-main-header">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-row items-center justify-between gap-3">
           {/* Logo & Platform Info */}
-          <div className="flex items-center gap-3">
-            <div className={`p-2 rounded-xl flex items-center justify-center shadow-md text-white ${
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`p-2 rounded-xl flex items-center justify-center shadow-md text-white shrink-0 ${
               authUser.role === 'platform_admin'
                 ? 'bg-slate-900'
                 : authUser.role === 'boss'
@@ -2484,9 +2763,9 @@ export default function App() {
                 <Briefcase className="w-5 h-5" id="chronospay-brand-icon" />
               )}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="font-extrabold text-slate-900 text-base leading-tight tracking-tight">
+                <h1 className="font-extrabold text-slate-900 text-base leading-tight tracking-tight truncate">
                   {authUser.role === 'platform_admin'
                     ? 'ChronosPay'
                     : activeCompanyRecord?.name || 'ChronosPay'}
@@ -2545,97 +2824,182 @@ export default function App() {
             </div>
           </div>
 
-          {/* Header Controls & Sign Out */}
-          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end" id="auth-header-controls">
+          {/* Right Header Controls: Compact status + 3-Dot Features & Profile Menu */}
+          <div className="flex items-center gap-2 shrink-0" id="auth-header-controls">
             {(backendApiStatus === 'connected' || isDbLive) && (
-  <div
-    id="system-status-badge"
-    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold"
-    title="System status"
-  >
-    {/* Backend API Indicator */}
-    {backendApiStatus === 'connected' && (
-      <div className="flex items-center gap-1" title="API Connected">
-        <Server className="w-3 h-3 text-emerald-600" />
-        
-      </div>
-    )}
-
-    {/* Divider (shown only when both are connected) */}
-    {backendApiStatus === 'connected' && isDbLive && (
-      <span className="text-emerald-300">•</span>
-    )}
-
-    {/* Database Indicator */}
-    {isDbLive && (
-      <div className="flex items-center gap-1" title="Firestore Database Live">
-        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        
-      </div>
-    )}
-  </div>
-)}
-
-            {/* Firebase Email Verification Indicator */}
-            {authUser.emailVerified !== false && (
               <div
-                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold"
-                title="Google Firebase Email Verified"
+                id="system-status-badge"
+                className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold"
+                title="System status"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Verified</span>
+                {backendApiStatus === 'connected' && (
+                  <div className="flex items-center gap-1" title="API Connected">
+                    <Server className="w-3 h-3 text-emerald-600" />
+                  </div>
+                )}
+                {backendApiStatus === 'connected' && isDbLive && (
+                  <span className="text-emerald-300">•</span>
+                )}
+                {isDbLive && (
+                  <div className="flex items-center gap-1" title="Firestore Database Live">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* User Profile Button for all users (View profile details & change password) */}
-            <button
-              type="button"
-              id="user-profile-button"
-              onClick={() => setIsProfileOpen(true)}
-              className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-2xs group"
-              title="View your profile, designation, email, salary rate, and change password"
-            >
-              <div
-                className={`w-6 h-6 rounded-lg flex items-center justify-center text-white text-[10px] font-black shrink-0 ${
-                  authUser.role === 'platform_admin'
-                    ? 'bg-slate-900'
-                    : authUser.role === 'boss'
-                    ? 'bg-amber-600'
-                    : authUser.role === 'manager'
-                    ? 'bg-indigo-600'
-                    : 'bg-emerald-600'
+            {/* 3-Dot Menu Button containing all features, My Profile, and Sign Out */}
+            <div className="relative" ref={featuresMenuRef}>
+              <button
+                type="button"
+                id="header-features-menu-button"
+                onClick={() => setIsFeaturesMenuOpen((prev) => !prev)}
+                aria-label="Open menu"
+                aria-expanded={isFeaturesMenuOpen}
+                aria-haspopup="menu"
+                title="Features & My Profile"
+                className={`relative p-2.5 rounded-xl border transition cursor-pointer shadow-2xs flex items-center justify-center ${
+                  isFeaturesMenuOpen
+                    ? authUser.role === 'boss'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : authUser.role === 'platform_admin'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-300'
                 }`}
               >
-                {authUser.role === 'platform_admin' ? (
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                ) : authUser.role === 'boss' ? (
-                  <Crown className="w-3.5 h-3.5" />
-                ) : authUser.role === 'manager' ? (
-                  <Shield className="w-3.5 h-3.5" />
-                ) : (
-                  <User className="w-3.5 h-3.5" />
+                <MoreVertical className="w-5 h-5" />
+                {hasUrgentMenuBadge && !isFeaturesMenuOpen && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
                 )}
-              </div>
-              <div className="flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-800 group-hover:text-slate-950 truncate max-w-[110px] sm:max-w-[130px]">
-                  {authUser.name || 'Profile'}
-                </span>
-                <span className="text-[10px] text-slate-400 font-semibold leading-none">
-                  My Profile
-                </span>
-              </div>
-            </button>
+              </button>
 
-            <button
-              type="button"
-              id="sign-out-button"
-              onClick={handleLogout}
-              className="px-3.5 py-2 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              title="Sign Out"
-            >
-              <LogOut className="w-3.5 h-3.5 text-slate-400 group-hover:text-rose-600" />
-              <span>Sign Out</span>
-            </button>
+              <AnimatePresence>
+                {isFeaturesMenuOpen && (
+                  <motion.div
+                    id="header-features-menu"
+                    role="menu"
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden z-50"
+                  >
+                    {/* User Identity Header */}
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center gap-3">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 ${
+                          authUser.role === 'platform_admin'
+                            ? 'bg-slate-900'
+                            : authUser.role === 'boss'
+                            ? 'bg-amber-600'
+                            : authUser.role === 'manager'
+                            ? 'bg-indigo-600'
+                            : 'bg-emerald-600'
+                        }`}
+                      >
+                        {authUser.role === 'platform_admin' ? (
+                          <ShieldCheck className="w-4 h-4" />
+                        ) : authUser.role === 'boss' ? (
+                          <Crown className="w-4 h-4" />
+                        ) : authUser.role === 'manager' ? (
+                          <Shield className="w-4 h-4" />
+                        ) : (
+                          <User className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-extrabold text-slate-900 truncate">
+                          {authUser.name || 'User'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {authUser.email}
+                        </p>
+                      </div>
+                      {authUser.emailVerified !== false && (
+                        <span
+                          className="shrink-0 p-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-600"
+                          title="Email Verified"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                    </div>
+
+                    {/* All Role Features */}
+                    <div className="p-2 max-h-[60vh] overflow-y-auto space-y-0.5">
+                      <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        Features
+                      </p>
+                      {featureMenuItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          id={`menu-feature-${item.id}`}
+                          onClick={() => {
+                            item.onSelect();
+                            setIsFeaturesMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer text-left ${
+                            item.active
+                              ? authUser.role === 'boss'
+                                ? 'bg-amber-50 text-amber-900 border border-amber-200/80'
+                                : authUser.role === 'platform_admin'
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                              : 'text-slate-700 hover:bg-slate-50 border border-transparent'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className="shrink-0">{item.icon}</span>
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badge !== undefined && (
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 text-[10px] font-extrabold rounded-full ${
+                                item.active && authUser.role === 'platform_admin'
+                                  ? 'bg-white/20 text-white'
+                                  : item.badgeClass || 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Account Actions: My Profile & Sign Out */}
+                    <div className="p-2 border-t border-slate-100 bg-slate-50/60 space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        id="user-profile-button"
+                        onClick={() => {
+                          setIsFeaturesMenuOpen(false);
+                          setIsProfileOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-white hover:text-slate-900 transition cursor-pointer"
+                      >
+                        <User className="w-4 h-4 text-slate-500" />
+                        <span>My Profile</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        id="sign-out-button"
+                        onClick={handleLogout}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4 text-rose-500" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </div>
       </header>
@@ -2680,6 +3044,8 @@ export default function App() {
                 onAddPlatformAdmin={handleAddPlatformAdmin}
                 onRemovePlatformAdmin={handleRemovePlatformAdmin}
                 onSendInvitationLink={sendUserInvitationLink}
+                activeTab={platformAdminTab}
+                onTabChange={setPlatformAdminTab}
               />
             </motion.div>
           ) : authUser.role === 'employee' ? (
@@ -2690,17 +3056,15 @@ export default function App() {
               exit={{ opacity: 0, y: -15 }}
               transition={{ duration: 0.18 }}
             >
-              {/* Employee Introduction Banner */}
-              <div className="mb-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                    Employee Dashboard
+              {/* Employee Introduction Banner (Dashboard only) */}
+              {employeeTab === 'dashboard' && (
+                <div className="mb-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-row items-center justify-between gap-4">
+                  <h2 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+                    <span>Employee Dashboard</span>
+                    <InfoTip text="Log daily shifts, track worked hours, verify net salary calculations, and file advance requests." />
                   </h2>
-                  <p className="text-sm text-slate-500 font-medium">
-                    Log daily shifts, track worked hours, verify net salary calculations, and file advance requests.
-                  </p>
                 </div>
-              </div>
+              )}
 
               {/* Component Workspace */}
               {currentEmployee ? (
@@ -2731,6 +3095,8 @@ export default function App() {
                   announcements={companyAnnouncements}
                   onAddAnnouncementComment={handleAddAnnouncementComment}
                   onDeleteAnnouncementComment={handleDeleteAnnouncementComment}
+                  activeTab={employeeTab}
+                  onTabChange={setEmployeeTab}
                 />
               ) : (
                 <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center shadow-xs max-w-lg mx-auto">
@@ -2796,6 +3162,8 @@ export default function App() {
                 onAddAnnouncementComment={handleAddAnnouncementComment}
                 onDeleteAnnouncementComment={handleDeleteAnnouncementComment}
                 onSendInvitationLink={sendUserInvitationLink}
+                activeTab={adminTab}
+                onTabChange={setAdminTab}
               />
             </motion.div>
           )}

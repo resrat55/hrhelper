@@ -37,6 +37,7 @@ import {
 import { Employee, Attendance, AdvanceRequest, EmployeeNotification, AuthUser, DirectMessage, MessageCategory, CompanyAnnouncement } from '../types';
 import MessagingCenter from './MessagingCenter';
 import AnnouncementsPanel from './AnnouncementsPanel';
+import InfoTip from './InfoTip';
 import {
   detectShiftType,
   calculateHoursWorked,
@@ -100,7 +101,11 @@ interface EmployeeViewProps {
   announcements?: CompanyAnnouncement[];
   onAddAnnouncementComment?: (announcementId: string, content: string) => Promise<void> | void;
   onDeleteAnnouncementComment?: (announcementId: string, commentId: string) => Promise<void> | void;
+  activeTab?: EmployeeSubTab;
+  onTabChange?: (tab: EmployeeSubTab) => void;
 }
+
+export type EmployeeSubTab = 'dashboard' | 'shifts' | 'advances' | 'inbox' | 'messages' | 'announcements';
 
 export default function EmployeeView({
   employees,
@@ -129,12 +134,19 @@ export default function EmployeeView({
   announcements = [],
   onAddAnnouncementComment,
   onDeleteAnnouncementComment,
+  activeTab: controlledTab,
+  onTabChange,
 }: EmployeeViewProps) {
   const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
   const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
   const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
   const employee = employees.find((e) => e.id === selectedEmployeeId) || employees[0];
-  const [employeeTab, setEmployeeTab] = useState<'shifts' | 'advances' | 'inbox' | 'messages' | 'announcements'>('shifts');
+  const [internalEmployeeTab, setInternalEmployeeTab] = useState<EmployeeSubTab>('dashboard');
+  const employeeTab = controlledTab ?? internalEmployeeTab;
+  const setEmployeeTab = (tab: EmployeeSubTab) => {
+    setInternalEmployeeTab(tab);
+    onTabChange?.(tab);
+  };
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState<Attendance | null>(null);
 
@@ -663,11 +675,10 @@ export default function EmployeeView({
               }
             }} className="bg-white p-5 rounded-2xl border border-indigo-200 space-y-3 shadow-xs" id="register-employee-form">
               <div className="flex items-center gap-1.5 font-bold text-slate-800 text-sm">
-                <Plus className="w-4 h-4 text-indigo-600" /> Choose Username to Create Account
+                <Plus className="w-4 h-4 text-indigo-600" />
+                <span>Choose Username to Create Account</span>
+                <InfoTip text="Please enter your username. The Manager will review and configure your starting wage rates and schedule." />
               </div>
-              <p className="text-xs text-slate-500">
-                Please enter your username. The Manager will review and configure your starting wage rates and schedule.
-              </p>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
@@ -698,8 +709,8 @@ export default function EmployeeView({
         )}
       </AnimatePresence>
 
-      {/* Alert Bar for Unread Manager Notices */}
-      {unreadCount > 0 && employeeTab !== 'inbox' && employee.isApproved && (
+      {/* Alert Bar for Unread Manager Notices (Dashboard only) */}
+      {unreadCount > 0 && employeeTab === 'dashboard' && employee.isApproved && (
         <motion.div
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -804,6 +815,9 @@ export default function EmployeeView({
             </div>
           )}
 
+          {/* Dashboard Overview (Month Selector, KPI Cards, Full-Time Audit) — shown only when Dashboard is active */}
+          {employeeTab === 'dashboard' && (
+          <>
           {/* Month Selector for Employee Historical Viewing */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4" id="employee-month-selector">
             <div className="flex items-center gap-3">
@@ -901,10 +915,17 @@ export default function EmployeeView({
                 <DollarSign className="w-40 h-40" />
               </div>
               <div className="flex items-center justify-between">
-                <span className={`text-xs font-bold uppercase tracking-wider block ${
+                <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
                   stats.isDeficit ? 'text-rose-200' : 'text-indigo-200'
                 }`}>
-                  Running / Net Salary
+                  <span>Running / Net Salary</span>
+                  <InfoTip
+                    text={
+                      stats.isDeficit
+                        ? `Advances ($${stats.approvedAdvances}) exceed gross ($${stats.grossSalary}). Subsequent shifts will automatically offset this balance.`
+                        : 'Calculated as Gross minus approved advances.'
+                    }
+                  />
                 </span>
                 {stats.isDeficit && (
                   <span className="text-[10px] font-bold bg-rose-500/30 text-rose-200 border border-rose-400/30 px-2 py-0.5 rounded-full" id="advance-deficit-pill">
@@ -918,15 +939,6 @@ export default function EmployeeView({
                 </span>
                 <span className={`text-xs font-semibold ${stats.isDeficit ? 'text-rose-300' : 'text-indigo-300'}`}>USD</span>
               </div>
-              <p className={`text-xs mt-2 font-medium ${stats.isDeficit ? 'text-rose-200' : 'text-indigo-200'}`}>
-                {stats.isDeficit ? (
-                  <span>
-                    Advances (${stats.approvedAdvances}) exceed gross (${stats.grossSalary}). Subsequent shifts will automatically offset this balance.
-                  </span>
-                ) : (
-                  <span>Calculated as Gross minus approved advances.</span>
-                )}
-              </p>
             </div>
 
             {/* Card 2: Total Hours Worked */}
@@ -969,18 +981,20 @@ export default function EmployeeView({
               <div className="absolute right-0 bottom-0 translate-x-2 translate-y-2 opacity-5">
                 <DollarSign className="w-28 h-28 text-slate-800" />
               </div>
-              <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">Gross Earned</span>
+              <span className="text-slate-400 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                <span>Gross Earned</span>
+                <InfoTip
+                  text={
+                    employee.employeeType === 'full-time'
+                      ? `Fixed Base ($${employee.fixedSalary}) + OT ($${stats.overtimePay}) + Night ($${stats.nightBonusTotal})`
+                      : `Paid Hours (${stats.totalHours} hrs × $${employee.hourlyRate}) without break + ${stats.nightShiftsCount} Night bonus(es)`
+                  }
+                />
+              </span>
               <div className="flex items-baseline gap-1 mt-2">
                 <span className="text-3xl font-extrabold text-slate-900" id="gross-salary-value">${stats.grossSalary}</span>
                 <span className="text-slate-500 text-xs font-semibold">USD</span>
               </div>
-              <p className="text-xs text-slate-500 mt-2 font-medium">
-                {employee.employeeType === 'full-time' ? (
-                  <span>Fixed Base (${employee.fixedSalary}) + OT (${stats.overtimePay}) + Night (${stats.nightBonusTotal})</span>
-                ) : (
-                  <span>Paid Hours ({stats.totalHours} hrs &times; ${employee.hourlyRate}) without break + {stats.nightShiftsCount} Night bonus(es)</span>
-                )}
-              </p>
             </div>
 
             {/* Card 4: Advance Requests Summary */}
@@ -1008,8 +1022,10 @@ export default function EmployeeView({
                     <ShieldCheck className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-sm">Full-Time Duty Schedule & Attendance Audit</h4>
-                    <p className="text-xs text-slate-500">Fixed monthly salary with tracked duty hours, overtime pay, and missed duty audit</p>
+                    <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                      <span>Full-Time Duty Schedule & Attendance Audit</span>
+                      <InfoTip text="Fixed monthly salary with tracked duty hours, overtime pay, and missed duty audit." />
+                    </h4>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1026,19 +1042,28 @@ export default function EmployeeView({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
                 {/* 1: Duty Schedule */}
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduled Duty Hours</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>Scheduled Duty Hours</span>
+                    <InfoTip text="Fixed daily duty window configured by Manager." />
+                  </div>
                   <div className="text-base font-extrabold text-slate-800">
                     {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
                   </div>
-                  <p className="text-[10px] text-slate-400 font-medium">
-                    Fixed daily duty window configured by Manager.
-                  </p>
                 </div>
 
                 {/* 2: Overtime & Night Additions */}
                 <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200/80 space-y-1">
                   <div className="flex justify-between items-center text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
-                    <span>OT & Night Additions</span>
+                    <span className="flex items-center gap-1">
+                      <span>OT & Night Additions</span>
+                      <InfoTip
+                        text={
+                          stats.nightShiftsCount > 0
+                            ? `+${activeCurrencySymbol}${stats.nightBonusTotal} Night Bonus (${stats.nightShiftsCount} shifts) added to OT.`
+                            : `Night bonus (${activeCurrencySymbol}${employee.nightBonus}/shift) automatically adds with overtime.`
+                        }
+                      />
+                    </span>
                     <span className="text-xs font-extrabold text-emerald-800">
                       +{activeCurrencySymbol}{(stats.overtimePay || 0) + (stats.nightBonusTotal || 0)}
                     </span>
@@ -1046,19 +1071,15 @@ export default function EmployeeView({
                   <div className="text-sm font-extrabold text-emerald-950">
                     +{activeCurrencySymbol}{stats.overtimePay} OT <span className="text-xs font-semibold text-emerald-600">({stats.overtimeHours}h @ {activeCurrencySymbol}{employee.hourlyRate}/hr)</span>
                   </div>
-                  <p className="text-[10px] text-emerald-800 font-medium">
-                    {stats.nightShiftsCount > 0 ? (
-                      <span>+{activeCurrencySymbol}{stats.nightBonusTotal} Night Bonus ({stats.nightShiftsCount} shifts) added to OT</span>
-                    ) : (
-                      <span>Night bonus ({activeCurrencySymbol}{employee.nightBonus}/shift) automatically adds with overtime.</span>
-                    )}
-                  </p>
                 </div>
 
                 {/* 3: Missed / Unworked Duty Hours */}
                 <div className="p-3.5 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-1">
                   <div className="flex justify-between items-center text-[11px] font-bold text-amber-800 uppercase tracking-wider">
-                    <span>Unworked / Missed Hours</span>
+                    <span className="flex items-center gap-1">
+                      <span>Unworked / Missed Hours</span>
+                      <InfoTip text="Audited for performance; does not reduce monthly salary." />
+                    </span>
                     <span className="text-xs font-extrabold text-amber-900">{stats.totalUnworkedHours || 0} hrs</span>
                   </div>
                   <div className="text-[11px] text-amber-800 font-semibold">
@@ -1068,128 +1089,38 @@ export default function EmployeeView({
                     <Check className="w-3 h-3 text-emerald-600" />
                     Fixed Base Protected: $0 Ded
                   </div>
-                  <p className="text-[10px] text-slate-400 font-medium">
-                    Audited for performance; does not reduce monthly salary.
-                  </p>
                 </div>
-
-                
-
-
 
                 {/* 4: Guaranteed Fixed Base */}
                 <div className="p-3.5 bg-indigo-50/60 rounded-xl border border-indigo-200/80 space-y-1">
-                  <div className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">Fixed Monthly Salary</div>
+                  <div className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>Fixed Monthly Salary</span>
+                    <InfoTip text="Protected monthly rate before overtime and bonuses." />
+                  </div>
                   <div className="text-base font-extrabold text-indigo-950">
                     ${employee.fixedSalary?.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                   </div>
                   <div className="text-[10px] text-indigo-600 font-semibold flex items-center gap-1">
                     <Check className="w-3 h-3 text-indigo-500" /> Guaranteed Base
                   </div>
-                  <p className="text-[10px] text-slate-400 font-medium">
-                    Protected monthly rate before overtime and bonuses.
-                  </p>
                 </div>
               </div>
             </div>
           )}
+          </>
+          )}
 
-          {/* Employee Workspace Sub-Tabs navigation */}
-          <div className="flex border-b border-slate-200 overflow-x-auto gap-2 mb-6" id="employee-workspace-tabs">
-            <button
-              type="button"
-              onClick={() => setEmployeeTab('shifts')}
-              className={`pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition flex items-center gap-2 shrink-0 cursor-pointer ${
-                employeeTab === 'shifts'
-                  ? 'border-indigo-600 text-indigo-600'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <Clock className="w-4 h-4" /> Attendance & Shifts
-            </button>
-            <button
-              type="button"
-              onClick={() => setEmployeeTab('advances')}
-              className={`pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition flex items-center gap-2 shrink-0 cursor-pointer ${
-                employeeTab === 'advances'
-                  ? 'border-indigo-600 text-indigo-600'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <DollarSign className="w-4 h-4" /> Compensation & Advances
-            </button>
-            <button
-              type="button"
-              id="tab-employee-inbox"
-              onClick={() => {
-                setEmployeeTab('inbox');
-                onMarkNotificationsRead?.(employee.id);
-              }}
-              className={`pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition flex items-center gap-2 shrink-0 relative cursor-pointer ${
-                employeeTab === 'inbox'
-                  ? 'border-indigo-600 text-indigo-600'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <MessageSquare className="w-4 h-4" /> Inbox & Notices
-              {unreadCount > 0 && (
-                <span className="bg-rose-500 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shadow-xs flex items-center gap-1">
-                  <Bell className="w-2.5 h-2.5" /> {unreadCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              id="tab-employee-announcements"
-              onClick={() => setEmployeeTab('announcements')}
-              className={`pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition flex items-center gap-2 shrink-0 relative cursor-pointer ${
-                employeeTab === 'announcements'
-                  ? 'border-indigo-600 text-indigo-600'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <Megaphone className="w-4 h-4" /> Announcements
-              {announcements.length > 0 && (
-                <span className="bg-indigo-100 text-indigo-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
-                  {announcements.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              id="tab-employee-messages"
-              onClick={() => {
-                setEmployeeTab('messages');
-                onMarkMessagesRead?.('employee', employee.id);
-              }}
-              className={`pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition flex items-center gap-2 shrink-0 relative cursor-pointer ${
-                employeeTab === 'messages'
-                  ? 'border-indigo-600 text-indigo-600'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <Mail className="w-4 h-4" /> Message Manager
-              {employeeUnreadMessagesCount > 0 && (
-                <span className="bg-rose-500 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shadow-xs flex items-center gap-1 animate-pulse">
-                  <Mail className="w-2.5 h-2.5" /> {employeeUnreadMessagesCount}
-                </span>
-              )}
-            </button>
-          </div>
+          {/* Navigation tabs moved to header 3-dot menu for a cleaner dashboard */}
 
           {/* Active tab contents rendering */}
           {employeeTab === 'shifts' && (
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5" id="attendance-tab-content">
               {/* Top Header + Manual Log Shift Button */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                  <h3 className="font-bold text-slate-900 text-lg">
-                    My Attendance & Shift Logs
-                  </h3>
-                  <p className="text-sm text-slate-500">
-                    Showing {formatMonthDisplay(selectedMonth)} • {employeeAttendances.length} shift(s) logged
-                  </p>
-                </div>
+                <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
+                  <span>My Attendance & Shift Logs</span>
+                  <InfoTip text={`Showing ${formatMonthDisplay(selectedMonth)} • ${employeeAttendances.length} shift(s) logged.`} />
+                </h3>
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
@@ -1263,36 +1194,16 @@ export default function EmployeeView({
                         {todayShifts.length} Shift{todayShifts.length > 1 ? 's' : ''} Logged Today
                       </span>
                     )}
+                    <InfoTip
+                      text={
+                        activeCheckIn
+                          ? `Active shift started at ${format24hTo12h(activeCheckIn.clockIn)} (${activeCheckIn.clockIn}) on ${activeCheckIn.date} (Est. ${calculateHoursWorked(activeCheckIn.clockIn, effectivePunchTime)} hrs). Press Check Out to auto-save.`
+                          : todayShifts.length > 0
+                            ? `Today's logged shift(s): ${todayShifts.map((s) => `${format24hTo12h(s.clockIn)}–${format24hTo12h(s.clockOut)}`).join(', ')}. Next check-in today must start from ${nextAllowedCheckInToday ? `${format24hTo12h(nextAllowedCheckInToday)} (${nextAllowedCheckInToday})` : ''} or later.`
+                            : 'Press Check In when starting work and Check Out when leaving to auto-save attendance.'
+                      }
+                    />
                   </div>
-                  <p className="text-xs text-slate-600 font-medium">
-                    {activeCheckIn ? (
-                      <>
-                        Active shift started at <strong className="font-mono text-slate-900">{format24hTo12h(activeCheckIn.clockIn)} ({activeCheckIn.clockIn})</strong> on{' '}
-                        <strong className="font-mono text-slate-900">{activeCheckIn.date}</strong> (Est.{' '}
-                        <strong>{calculateHoursWorked(activeCheckIn.clockIn, effectivePunchTime)} hrs</strong>). You are counted in{' '}
-                        <strong className="text-emerald-700">Currently Working Today</strong>. Press <strong>Check Out</strong> to auto-save!
-                      </>
-                    ) : todayShifts.length > 0 ? (
-                      <>
-                        Today&apos;s logged shift(s):{' '}
-                        {todayShifts.map((s, i) => (
-                          <span key={s.id} className="font-mono font-bold text-slate-800">
-                            {i > 0 ? ', ' : ''}
-                            {format24hTo12h(s.clockIn)}–{format24hTo12h(s.clockOut)} ({s.clockIn}–{s.clockOut})
-                          </span>
-                        ))}
-                        . Next check-in today must start from{' '}
-                        <strong className="font-mono text-indigo-700">
-                          {nextAllowedCheckInToday ? `${format24hTo12h(nextAllowedCheckInToday)} (${nextAllowedCheckInToday})` : ''}
-                        </strong>{' '}
-                        or later.
-                      </>
-                    ) : (
-                      <>
-                        Press <strong>Check In</strong> when starting work (immediately counts you in <strong>Currently Working Today</strong>) and <strong>Check Out</strong> when leaving to auto-save attendance.
-                      </>
-                    )}
-                  </p>
                 </div>
 
                 {/* Punch Time Selector + Check In & Check Out Action Buttons */}
@@ -1693,10 +1604,10 @@ export default function EmployeeView({
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
                   <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
                     <div>
-                      <h3 className="font-bold text-slate-900 text-base">My Net Salary & Earnings</h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Running balance: Gross wages minus approved salary advances.
-                      </p>
+                      <h3 className="font-bold text-slate-900 text-base flex items-center gap-1.5">
+                        <span>My Net Salary & Earnings</span>
+                        <InfoTip text="Running balance: Gross wages minus approved salary advances." />
+                      </h3>
                     </div>
                     <span
                       className={`px-2.5 py-1 text-xs font-bold rounded-lg border flex items-center gap-1 ${
@@ -1836,23 +1747,20 @@ export default function EmployeeView({
               <div className="lg:col-span-7 space-y-6">
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
                   <div>
-                    <h3 className="font-bold text-slate-900 text-base mb-1">Request Salary Advance</h3>
-                    <p className="text-xs text-slate-400">
-                      Request funds from your running salary. Once approved by the Manager, it will decrease your net balance.
-                    </p>
+                    <h3 className="font-bold text-slate-900 text-base flex items-center gap-1.5">
+                      <span>Request Salary Advance</span>
+                      <InfoTip text="Request funds from your running salary. Once approved by the Manager, it will decrease your net balance." />
+                    </h3>
                   </div>
 
                   {stats.isDeficit && (
                     <div className="bg-rose-50 border border-rose-200 p-3.5 rounded-xl text-xs text-rose-800 flex items-start gap-2.5" id="advance-deficit-banner">
                       <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                       <div>
-                        <span className="font-bold block text-rose-900">
-                          Active Advance Deficit: {formatCurrency(stats.netSalary)}
+                        <span className="font-bold text-rose-900 inline-flex items-center gap-1.5">
+                          <span>Active Advance Deficit: {formatCurrency(stats.netSalary)}</span>
+                          <InfoTip text={`You have taken $${stats.approvedAdvances} in approved advances against $${stats.grossSalary} total earned. Your running salary is currently negative. As you log new hours, each shift directly offsets and restores your running balance.`} />
                         </span>
-                        <p className="mt-0.5 text-rose-700 font-medium">
-                          You have taken ${stats.approvedAdvances} in approved advances against ${stats.grossSalary} total earned.
-                          Your running salary is currently negative. As you log new hours, each shift directly offsets and restores your running balance!
-                        </p>
                       </div>
                     </div>
                   )}
@@ -1885,8 +1793,9 @@ export default function EmployeeView({
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                        Reason or Description
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 mb-1">
+                        <span>Reason or Description</span>
+                        <InfoTip text="State the purpose of this advance request for manager review and approval." />
                       </label>
                       <input
                         type="text"
@@ -1896,9 +1805,6 @@ export default function EmployeeView({
                         value={advanceReason}
                         onChange={(e) => setAdvanceReason(e.target.value)}
                       />
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        State the purpose of this advance request for manager review and approval.
-                      </p>
                     </div>
 
                     <button
@@ -1982,10 +1888,10 @@ export default function EmployeeView({
             <div className="space-y-6" id="inbox-tab-content">
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-lg">My Inbox & Bulletins</h3>
-                    <p className="text-sm text-slate-500">Read system notifications, wage promotion logs, and customized calendar warnings published by the Manager.</p>
-                  </div>
+                  <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
+                    <span>My Inbox & Bulletins</span>
+                    <InfoTip text="Read system notifications, wage promotion logs, and customized calendar warnings published by the Manager." />
+                  </h3>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -2176,10 +2082,10 @@ export default function EmployeeView({
                 className="bg-white rounded-2xl shadow-xl max-w-md w-full border border-slate-150 overflow-hidden"
               >
                 <div className="bg-slate-900 p-5 text-white flex justify-between items-center">
-                  <div>
-                    <h3 className="font-bold text-base">Log Work Shift</h3>
-                    <p className="text-xs text-slate-400">Add an attendance clock entry</p>
-                  </div>
+                  <h3 className="font-bold text-base flex items-center gap-2">
+                    <span>Log Work Shift</span>
+                    <InfoTip text="Add an attendance clock entry." />
+                  </h3>
                   <button
                     type="button"
                     onClick={() => setShowAddModal(false)}
@@ -2520,10 +2426,10 @@ export default function EmployeeView({
                 className="bg-white rounded-2xl shadow-xl max-w-md w-full border border-slate-150 overflow-hidden"
               >
                 <div className="bg-slate-950 p-5 text-white flex justify-between items-center">
-                  <div>
-                    <h3 className="font-bold text-base">Edit Work Shift</h3>
-                    <p className="text-xs text-slate-400">Update attendance logging details</p>
-                  </div>
+                  <h3 className="font-bold text-base flex items-center gap-2">
+                    <span>Edit Work Shift</span>
+                    <InfoTip text="Update attendance logging details." />
+                  </h3>
                   <button
                     type="button"
                     onClick={() => setShowEditModal(null)}
@@ -2564,20 +2470,15 @@ export default function EmployeeView({
                         </span>
                       </div>
                     )}
-                    <p className="text-[11px] text-indigo-600 mt-1 font-semibold flex items-start gap-1">
-                      <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-indigo-500" />
-                      <span>
-                        {isEditUnlockedByManager ? (
-                          <>
-                            <strong>Special Manager Unlock Active:</strong> You can edit 2 or more days previous attendance records.
-                          </>
-                        ) : (
-                          <>
-                            Use the <strong>check-in / starting date</strong>. When locked by Manager, only attendance from the previous 2 days can be modified.
-                          </>
-                        )}
-                      </span>
-                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <InfoTip
+                        text={
+                          isEditUnlockedByManager
+                            ? 'Special Manager Unlock Active: You can edit 2 or more days previous attendance records.'
+                            : 'Use the check-in / starting date. When locked by Manager, only attendance from the previous 2 days can be modified.'
+                        }
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">

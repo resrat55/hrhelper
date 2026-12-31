@@ -21,6 +21,7 @@ import {
   AssignedBoss,
   Company,
 } from '../types';
+import InfoTip from './InfoTip';
 import {
   formatCurrency as baseFormatCurrency,
   getLocalTodayDateStr,
@@ -329,19 +330,19 @@ export default function ExpensesPanel({
         </div>
 
         <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-            Net Payroll Cost (Separate)
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <span>Net Payroll Cost (Separate)</span>
+            <InfoTip text="Staff salaries after advances." />
           </span>
           <div className="text-2xl font-black text-slate-900 mt-1.5">{fmt(totalPayrollCost)}</div>
-          <p className="text-xs text-slate-500 mt-1">Staff salaries after advances</p>
         </div>
 
         <div className="bg-slate-900 text-white p-5 rounded-2xl shadow-sm border border-slate-950">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 block">
-            Total Company Cost (Combined)
+          <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+            <span>Total Company Cost (Combined)</span>
+            <InfoTip text="Payroll + Other Costs combined." />
           </span>
           <div className="text-2xl font-black mt-1.5">{fmt(grandTotalCost)}</div>
-          <p className="text-xs text-slate-400 mt-1">Payroll + Other Costs combined</p>
         </div>
       </div>
 
@@ -492,15 +493,11 @@ export default function ExpensesPanel({
         <div className="lg:col-span-7 space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-teal-600" />
-                  Paid by Manager / Owner
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Tracks exactly which manager paid each cost for reimbursement & audit.
-                </p>
-              </div>
+              <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-teal-600" />
+                <span>Paid by Manager / Owner</span>
+                <InfoTip text="Tracks exactly which manager paid each cost for reimbursement & audit." />
+              </h3>
               <button
                 type="button"
                 onClick={handleDownloadExpensesPdf}
@@ -576,15 +573,11 @@ export default function ExpensesPanel({
       {/* Itemized Expenses Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-teal-600" />
-              Other Costs Ledger ({filteredExpenses.length})
-            </h3>
-            <p className="text-xs text-slate-500">
-              All logged operational expenses for {periodLabel}.
-            </p>
-          </div>
+          <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+            <Wallet className="w-4 h-4 text-teal-600" />
+            <span>Other Costs Ledger ({filteredExpenses.length})</span>
+            <InfoTip text={`All logged operational expenses for ${periodLabel}.`} />
+          </h3>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">

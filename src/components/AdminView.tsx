@@ -65,6 +65,20 @@ import MessagingCenter from './MessagingCenter';
 import ReportsCenter from './ReportsCenter';
 import ExpensesPanel from './ExpensesPanel';
 import AnnouncementsPanel from './AnnouncementsPanel';
+import InfoTip from './InfoTip';
+
+export type AdminSubTab =
+  | 'dashboard'
+  | 'employees'
+  | 'pending-approvals'
+  | 'advances'
+  | 'expenses'
+  | 'absences'
+  | 'communications'
+  | 'announcements'
+  | 'managers'
+  | 'bosses'
+  | 'reports';
 
 interface AdminViewProps {
   employees: Employee[];
@@ -175,6 +189,8 @@ interface AdminViewProps {
   onDeleteAnnouncement?: (announcementId: string) => Promise<void> | void;
   onAddAnnouncementComment?: (announcementId: string, content: string) => Promise<void> | void;
   onDeleteAnnouncementComment?: (announcementId: string, commentId: string) => Promise<void> | void;
+  activeTab?: AdminSubTab;
+  onTabChange?: (tab: AdminSubTab) => void;
 }
 
 export default function AdminView({
@@ -220,11 +236,18 @@ export default function AdminView({
   onDeleteAnnouncement,
   onAddAnnouncementComment,
   onDeleteAnnouncementComment,
+  activeTab: controlledTab,
+  onTabChange,
 }: AdminViewProps) {
   const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
   const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
   const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
-  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'expenses' | 'absences' | 'communications' | 'announcements' | 'managers' | 'bosses' | 'reports'>('employees');
+  const [internalSubTab, setInternalSubTab] = useState<AdminSubTab>('dashboard');
+  const activeSubTab = controlledTab ?? internalSubTab;
+  const setActiveSubTab = (tab: AdminSubTab) => {
+    setInternalSubTab(tab);
+    onTabChange?.(tab);
+  };
   const [reportInitMode, setReportInitMode] = useState<'all' | 'single' | 'expenses'>('all');
   const [reportInitEmployeeId, setReportInitEmployeeId] = useState<string | undefined>(undefined);
   const [employeeSearch, setEmployeeSearch] = useState('');
@@ -925,21 +948,24 @@ export default function AdminView({
 
   return (
     <div className="space-y-8" id="admin-dashboard-container">
-    
+      {activeSubTab === 'dashboard' && (
+      <>
       {/* Top Header / Corner Month Selector */}
       <div
         className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print"
         id="payroll-month-selector"
       >
         <div>
-          <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-            {isBossView ? 'Executive Audit Overview' : 'Operations & Payroll Overview'}
+          <h2 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+            <span>{isBossView ? 'Executive Audit Overview' : 'Operations & Payroll Overview'}</span>
+            <InfoTip
+              text={
+                isBossView
+                  ? 'Auditing company payroll liability, attendance metrics, and advance disbursements.'
+                  : 'Audit shifts, track employee wages, manage approvals, and print or download graphical reports.'
+              }
+            />
           </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            {isBossView
-              ? 'Auditing company payroll liability, attendance metrics, and advance disbursements'
-              : 'Audit shifts, track employee wages, manage approvals, and print or download graphical reports'}
-          </p>
         </div>
 
         {/* Report Actions + Current Month Selector in Top Corner*/ }
@@ -1118,8 +1144,21 @@ export default function AdminView({
             <Users className="w-24 h-24 text-slate-800" />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-              Currently Working Today
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <span>Currently Working Today</span>
+              <InfoTip
+                text={
+                  workingTodayCount > 0
+                    ? `Working today: ${employeesWorkingToday
+                        .map((e) =>
+                          e.activeCheckIn?.date === todayStr
+                            ? `${e.name} (In ${format24hTo12h(e.activeCheckIn.clockIn)})`
+                            : e.name
+                        )
+                        .join(', ')}`
+                    : 'No staff checked in or logged for today.'
+                }
+              />
             </span>
             {liveCheckedInEmployeesToday.length > 0 && (
               <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1">
@@ -1136,17 +1175,6 @@ export default function AdminView({
               / {runningEmployees.length} running
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-2 truncate" title={employeesWorkingToday.map((e) => e.activeCheckIn?.date === todayStr ? `${e.name} (Checked In ${e.activeCheckIn.clockIn})` : `${e.name} (Shift Logged)`).join(', ')}>
-            {workingTodayCount > 0
-              ? `Working today: ${employeesWorkingToday
-                  .map((e) =>
-                    e.activeCheckIn?.date === todayStr
-                      ? `${e.name} (In ${format24hTo12h(e.activeCheckIn.clockIn)})`
-                      : e.name
-                  )
-                  .join(', ')}`
-              : 'No staff checked in or logged for today'}
-          </p>
         </div>
 
         {/* KPI 3: Shifts Logged (Running vs Suspended separation, deleted excluded) */}
@@ -1155,8 +1183,9 @@ export default function AdminView({
             <Clock className="w-24 h-24 text-slate-800" />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-              Total Shifts Logged
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <span>Total Shifts Logged</span>
+              <InfoTip text={`${monthAttendances.filter((a) => a.isLate).length} flagged late • Deleted staff shifts excluded.`} />
             </span>
             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
               {selectedMonth === 'all' ? 'Cumulative' : formatMonthDisplay(selectedMonth)}
@@ -1184,9 +1213,6 @@ export default function AdminView({
               Total: <span className="font-bold text-slate-700">{totalShiftsLogged}</span>
             </div>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1.5">
-            {monthAttendances.filter((a) => a.isLate).length} flagged late • Deleted staff shifts excluded
-          </p>
         </div>
 
         {/* KPI 4: Pending Advances */}
@@ -1200,10 +1226,11 @@ export default function AdminView({
             <TrendingDown className="w-24 h-24 text-slate-800" />
           </div>
           <div className="flex justify-between items-start">
-            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider block">
-              Pending Advances & Absences
+            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <span>Pending Advances & Absences</span>
+              <InfoTip text={`${pendingAdvancesCount} pending request(s); ${activeEmployees.reduce((sum, e) => sum + (e.unauthorizedAbsences?.length || 0), 0) + autoAbsencesCount} absence(s) tracked.`} />
             </span>
-            <span className="text-[10px] font-bold text-indigo-600 group-hover:underline flex items-center gap-0.5">
+            <span className="text-[10px] font-bold text-indigo-600 group-hover:underline flex items-center gap-0.5 shrink-0">
               View Queue <ChevronRight className="w-3 h-3" />
             </span>
           </div>
@@ -1215,11 +1242,10 @@ export default function AdminView({
               Advance Requests
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-2">
-            {pendingAdvancesCount} pending request(s); {activeEmployees.reduce((sum, e) => sum + (e.unauthorizedAbsences?.length || 0), 0) + autoAbsencesCount} absence(s) tracked.
-          </p>
         </div>
       </div>
+      </>
+      )}
 
       {/* Admin Quick Settings / Recovery Bar */}
       {/*{!isBossView && (
@@ -1237,188 +1263,7 @@ export default function AdminView({
         </div>
       )}*/}
 
-      {/* Primary Tab Bar */}
-      <div className="flex border-b border-slate-200 overflow-x-auto no-print" id="admin-tab-bar">
-        <button
-          type="button"
-          id="tab-employees-list"
-          onClick={() => setActiveSubTab('employees')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 shrink-0 cursor-pointer ${
-            activeSubTab === 'employees'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Users className="w-4 h-4" /> Employee Directory ({activeEmployees.length})
-        </button>
-        <button
-          type="button"
-          id="tab-pending-registrations"
-          onClick={() => setActiveSubTab('pending-approvals')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'pending-approvals'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Clock className="w-4 h-4" /> New Registrations
-          {pendingEmployees.length > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 bg-amber-500 text-white text-[10px] font-extrabold rounded-full">
-              {pendingEmployees.length}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          id="tab-advance-requests"
-          onClick={() => setActiveSubTab('advances')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'advances'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <TrendingDown className="w-4 h-4" /> Advance Requests
-          {pendingAdvancesCount > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 bg-indigo-600 text-white text-[10px] font-extrabold rounded-full">
-              {pendingAdvancesCount}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          id="tab-other-costs"
-          onClick={() => setActiveSubTab('expenses')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'expenses'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-teal-600 text-teal-700'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Receipt className="w-4 h-4 text-teal-600" /> Other Costs ({monthExpenses.length})
-        </button>
-        <button
-          type="button"
-          id="tab-automatic-absences"
-          onClick={() => setActiveSubTab('absences')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'absences'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Calendar className="w-4 h-4" /> Auto-Absence Tracker
-          {autoAbsencesCount > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 bg-rose-600 text-white text-[10px] font-extrabold rounded-full">
-              {autoAbsencesCount}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          id="tab-admin-communications"
-          onClick={() => {
-            setActiveSubTab('communications');
-            onMarkMessagesRead?.(isBossView ? 'boss' : 'manager');
-          }}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'communications'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          {isBossView ? (
-            <Crown className="w-4 h-4 text-amber-600" />
-          ) : (
-            <Mail className="w-4 h-4 text-indigo-600" />
-          )}
-          <span>{isBossView ? 'Executive Comms to Manager' : 'Staff & Executive Messages'}</span>
-          {unreadMessagesCount > 0 && (
-            <span className={`ml-1 px-1.5 py-0.5 text-white text-[10px] font-extrabold rounded-full ${
-              isBossView ? 'bg-amber-600' : 'bg-rose-500 animate-pulse'
-            }`}>
-              {unreadMessagesCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          id="tab-admin-announcements"
-          onClick={() => setActiveSubTab('announcements')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'announcements'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Megaphone className={`w-4 h-4 ${isBossView ? 'text-amber-600' : 'text-indigo-600'}`} />
-          <span>Announcements</span>
-          {announcements.length > 0 && (
-            <span className={`ml-1 px-1.5 py-0.5 text-[10px] font-extrabold rounded-full ${
-              activeSubTab === 'announcements'
-                ? isBossView ? 'bg-amber-600 text-white' : 'bg-indigo-600 text-white'
-                : 'bg-slate-200 text-slate-700'
-            }`}>
-              {announcements.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          id="tab-reports-center"
-          onClick={() => setActiveSubTab('reports')}
-          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-            activeSubTab === 'reports'
-              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4 text-emerald-600" />
-          <span>Reports & Graphical Charts</span>
-        </button>
-
-        {/* Executive Delegation: Manage Operations Managers (Boss Only) */}
-        {isBossView && (
-          <button
-            type="button"
-            id="tab-manage-managers"
-            onClick={() => setActiveSubTab('managers')}
-            className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-              activeSubTab === 'managers'
-                ? 'border-amber-600 text-amber-900 bg-amber-50/50'
-                : 'border-transparent text-slate-400 hover:text-slate-600'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4 text-amber-600" />
-            <span>Operations Managers</span>
-            <span className="ml-1 px-1.5 py-0.5 bg-amber-600 text-white text-[10px] font-extrabold rounded-full">
-              {managers.length}
-            </span>
-          </button>
-        )}
-
-        {/* Executive Leadership: Manage Executive Bosses (Boss Only) */}
-        {isBossView && (
-          <button
-            type="button"
-            id="tab-manage-bosses"
-            onClick={() => setActiveSubTab('bosses')}
-            className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
-              activeSubTab === 'bosses'
-                ? 'border-amber-600 text-amber-900 bg-amber-50/50'
-                : 'border-transparent text-slate-400 hover:text-slate-600'
-            }`}
-          >
-            <Crown className="w-4 h-4 text-amber-600" />
-            <span>Executive Bosses</span>
-            <span className="ml-1 px-1.5 py-0.5 bg-amber-600 text-white text-[10px] font-extrabold rounded-full">
-              {bosses.length}
-            </span>
-          </button>
-        )}
-      </div>
+      {/* Navigation tabs moved to header 3-dot menu for a cleaner dashboard */}
 
       {/* Tab 1: Employee Directory */}
       {activeSubTab === 'employees' && (
@@ -1427,8 +1272,10 @@ export default function AdminView({
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div>
-                  <h3 className="font-bold text-slate-900 text-lg">Active Personnel Directory</h3>
-                  <p className="text-sm text-slate-500">Search workers, view earnings, and oversee hours</p>
+                  <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
+                    <span>Active Personnel Directory</span>
+                    <InfoTip text="Search workers, view earnings, and oversee hours." />
+                  </h3>
                 </div>
                 {isBossView ? (
                   <span className="bg-amber-50 text-amber-900 border border-amber-200 text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 self-start sm:self-center shadow-2xs">
@@ -1590,14 +1437,12 @@ export default function AdminView({
                         <div className="sm:col-span-2 p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <div>
-                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                                Break Time Duration
+                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                                <span>Break Time Duration</span>
+                                {newEmpType === 'full-time' && (
+                                  <InfoTip text="Full-time: break time only applies on off days (days off)." />
+                                )}
                               </label>
-                              {newEmpType === 'full-time' && (
-                                <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
-                                  Full-time: break time only applies on off days (days off).
-                                </p>
-                              )}
                             </div>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[10px] text-slate-500 font-medium">
@@ -1620,8 +1465,15 @@ export default function AdminView({
                             </div>
 
                             <div className="space-y-1.5">
-                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                                Break Time Method
+                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                                <span>Break Time Method</span>
+                                <InfoTip
+                                  text={
+                                    newEmpBreakMode === 'manual_checkbox'
+                                      ? 'Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.'
+                                      : 'Automatically deducts break hours that overlap with the scheduled break window.'
+                                  }
+                                />
                               </label>
                               <div className="grid grid-cols-2 gap-1.5">
                                 <button
@@ -1647,11 +1499,6 @@ export default function AdminView({
                                   Fixed Hours + Checkbox
                                 </button>
                               </div>
-                              {newEmpBreakMode === 'manual_checkbox' && (
-                                <p className="text-[10px] text-indigo-700 bg-white/80 border border-indigo-100 rounded-lg px-2.5 py-1.5 font-medium">
-                                  Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.
-                                </p>
-                              )}
                             </div>
 
                             <div className="flex items-center gap-2">
@@ -2312,15 +2159,17 @@ export default function AdminView({
                         )}
                         <span className="text-xs font-extrabold text-slate-900">
                           {focusedEmployee.attendanceEditUnlocked
-                            ? 'Attendance Edit: UNLOCKED (Special Case Active)'
-                            : 'Attendance Edit: LOCKED (Standard 2-Day Window)'}
+                            ? 'Attendance Edit: UNLOCKED'
+                            : 'Attendance Edit: LOCKED'}
                         </span>
+                        <InfoTip
+                          text={
+                            focusedEmployee.attendanceEditUnlocked
+                              ? `${focusedEmployee.name} can currently edit or delete 2 or more days previous attendance. Lock again after special edits are finished.`
+                              : `When locked, ${focusedEmployee.name} can only edit/delete up to 2 days previous attendance. Unlock in special cases to allow editing older records.`
+                          }
+                        />
                       </div>
-                      <p className="text-[11px] text-slate-500 font-medium leading-snug">
-                        {focusedEmployee.attendanceEditUnlocked
-                          ? `${focusedEmployee.name} can currently edit or delete 2 or more days previous attendance. Lock again after special edits are finished.`
-                          : `When locked, ${focusedEmployee.name} can only edit/delete up to 2 days previous attendance. Unlock in special cases to allow editing older records.`}
-                      </p>
                     </div>
                     {!isBossView && onToggleAttendanceEditLock && (
                       <button
@@ -2475,14 +2324,12 @@ export default function AdminView({
                       <div className="col-span-2 p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div>
-                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                              Break Time Duration (Default: 1 hr)
+                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                              <span>Break Time Duration (Default: 1 hr)</span>
+                              {overrideEmpType === 'full-time' && (
+                                <InfoTip text="Full-time: break time only applies on off days (days off)." />
+                              )}
                             </label>
-                            {overrideEmpType === 'full-time' && (
-                              <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
-                                Full-time: break time only applies on off days (days off).
-                              </p>
-                            )}
                           </div>
                             <div className="flex items-center gap-1.5">
                               <span className="text-[10px] text-slate-500 font-medium">
@@ -2506,8 +2353,15 @@ export default function AdminView({
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                              Break Time Method
+                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                              <span>Break Time Method</span>
+                              <InfoTip
+                                text={
+                                  overrideBreakMode === 'manual_checkbox'
+                                    ? 'Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.'
+                                    : 'Automatically deducts break hours that overlap with the scheduled break window.'
+                                }
+                              />
                             </label>
                             <div className="grid grid-cols-2 gap-1.5">
                               <button
@@ -2535,11 +2389,6 @@ export default function AdminView({
                                 Fixed Hours + Checkbox
                               </button>
                             </div>
-                            {overrideBreakMode === 'manual_checkbox' && (
-                              <p className="text-[10px] text-indigo-700 bg-white/80 border border-indigo-100 rounded-lg px-2.5 py-1.5 font-medium">
-                                Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.
-                              </p>
-                            )}
                           </div>
 
                           <div className="flex items-center gap-2">
@@ -3036,10 +2885,10 @@ export default function AdminView({
         <div className="space-y-6" id="pending-approvals-tab-content">
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
             <div className="mb-6">
-              <h3 className="font-bold text-slate-900 text-lg">New Account Registrations</h3>
-              <p className="text-sm text-slate-500 leading-relaxed">
-                Review and approve employees who registered standard user accounts on ChronosPay.
-              </p>
+              <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
+                <span>New Account Registrations</span>
+                <InfoTip text="Review and approve employees who registered standard user accounts on ChronosPay." />
+              </h3>
             </div>
             {pendingEmployees.length === 0 ? (
               <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
@@ -3345,14 +3194,12 @@ export default function AdminView({
                           <div className="p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <div>
-                                <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                                  Break Time Duration (Default: 1 hr)
+                                <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                                  <span>Break Time Duration (Default: 1 hr)</span>
+                                  {pendingEmpType === 'full-time' && (
+                                    <InfoTip text="Full-time: break time only applies on off days (days off)." />
+                                  )}
                                 </label>
-                                {pendingEmpType === 'full-time' && (
-                                  <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
-                                    Full-time: break time only applies on off days (days off).
-                                  </p>
-                                )}
                               </div>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[10px] text-slate-500 font-medium">
@@ -3375,8 +3222,15 @@ export default function AdminView({
                             </div>
 
                             <div className="space-y-1.5">
-                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                                Break Time Method
+                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                                <span>Break Time Method</span>
+                                <InfoTip
+                                  text={
+                                    pendingEmpBreakMode === 'manual_checkbox'
+                                      ? 'Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.'
+                                      : 'Automatically deducts break hours that overlap with the scheduled break window.'
+                                  }
+                                />
                               </label>
                               <div className="grid grid-cols-2 gap-1.5">
                                 <button
@@ -3402,11 +3256,6 @@ export default function AdminView({
                                   Fixed Hours + Checkbox
                                 </button>
                               </div>
-                              {pendingEmpBreakMode === 'manual_checkbox' && (
-                                <p className="text-[10px] text-indigo-700 bg-white/80 border border-indigo-100 rounded-lg px-2.5 py-1.5 font-medium">
-                                  Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.
-                                </p>
-                              )}
                             </div>
 
                             <div className="flex items-center gap-2">
@@ -3584,15 +3433,15 @@ export default function AdminView({
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5 mb-5">
               <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-extrabold text-slate-900 text-lg sm:text-xl">Salary Advance Requests</h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-extrabold text-slate-900 text-lg sm:text-xl flex items-center gap-2">
+                    <span>Salary Advance Requests</span>
+                    <InfoTip text="Sorted submissions with running balance checks." />
+                  </h3>
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
                     <Clock className="w-3 h-3 text-indigo-500" /> Arranged by Time
                   </span>
                 </div>
-                <p className="text-sm text-slate-500 mt-1">
-                  Sorted submissions with running balance checks.
-                </p>
               </div>
               <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
                 <button
@@ -3831,16 +3680,14 @@ export default function AdminView({
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-extrabold text-slate-900 text-lg">
-                      Automatic Absence Tracker & Schedule Audit
+                    <h3 className="font-extrabold text-slate-900 text-lg flex items-center gap-2">
+                      <span>Automatic Absence Tracker & Schedule Audit</span>
+                      <InfoTip text={`Automatically cross-checks every active employee's customized days off, fixed attendance hours, live Check-In state, and shift logs up to ${todayStr}.`} />
                     </h3>
                     <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-xs font-bold">
                       Real-Time Schedule Engine
                     </span>
                   </div>
-                  <p className="text-sm text-slate-500 mt-1">
-                    Automatically cross-checks every active employee&apos;s customized days off, fixed attendance hours, live Check-In state, and shift logs up to <strong>{todayStr}</strong>.
-                  </p>
                 </div>
 
                 {/* Bulk Action Button for Manager */}
@@ -4393,10 +4240,10 @@ export default function AdminView({
               <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold">
                 <UserCheck className="w-4 h-4" />
               </div>
-              <div>
-                <h4 className="font-extrabold text-slate-900 text-sm">Appoint New Operations Manager</h4>
-                <p className="text-xs text-slate-500">Set an initial password. A Firebase email verification link will be sent to the manager&apos;s email address.</p>
-              </div>
+              <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                <span>Appoint New Operations Manager</span>
+                <InfoTip text="Set an initial password. A Firebase email verification link will be sent to the manager's email address." />
+              </h4>
             </div>
 
             {assignSuccessMsg && (
@@ -4522,10 +4369,10 @@ export default function AdminView({
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
               <div>
-                <h4 className="font-extrabold text-slate-900 text-sm">Appointed Operations Managers</h4>
-                <p className="text-xs text-slate-500">
-                  Authorized managerial accounts with full staff administration, approvals, and messaging permissions.
-                </p>
+                <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+                  <span>Appointed Operations Managers</span>
+                  <InfoTip text="Authorized managerial accounts with full staff administration, approvals, and messaging permissions." />
+                </h4>
               </div>
               <span className="text-xs font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-lg self-start sm:self-auto">
                 {uniqueManagers.length} Authorized {uniqueManagers.length === 1 ? 'Manager' : 'Managers'}
@@ -4537,10 +4384,10 @@ export default function AdminView({
                 <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
                   <UserX className="w-6 h-6" />
                 </div>
-                <h5 className="font-bold text-slate-800 text-sm">No Operations Managers Appointed</h5>
-                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                  Use the appointment form above to delegate managerial responsibilities to a trusted team member.
-                </p>
+                <h5 className="font-bold text-slate-800 text-sm inline-flex items-center gap-1.5">
+                  <span>No Operations Managers Appointed</span>
+                  <InfoTip text="Use the appointment form above to delegate managerial responsibilities to a trusted team member." />
+                </h5>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -4810,10 +4657,10 @@ export default function AdminView({
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
               <div>
-                <h4 className="font-extrabold text-slate-900 text-sm">Current Executive Leadership</h4>
-                <p className="text-xs text-slate-500">
-                  Accounts with executive boss authority. Co-directors can also appoint and manage executive access.
-                </p>
+                <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+                  <span>Current Executive Leadership</span>
+                  <InfoTip text="Accounts with executive boss authority. Co-directors can also appoint and manage executive access." />
+                </h4>
               </div>
               <span className="text-xs font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-lg self-start sm:self-auto">
                 {uniqueBosses.length} {uniqueBosses.length === 1 ? 'Executive' : 'Executives'}
@@ -4825,10 +4672,10 @@ export default function AdminView({
                 <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
                   <Crown className="w-6 h-6" />
                 </div>
-                <h5 className="font-bold text-slate-800 text-sm">No Additional Bosses Appointed</h5>
-                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                  Use the appointment form above to delegate executive oversight to an executive partner or co-director.
-                </p>
+                <h5 className="font-bold text-slate-800 text-sm inline-flex items-center gap-1.5">
+                  <span>No Additional Bosses Appointed</span>
+                  <InfoTip text="Use the appointment form above to delegate executive oversight to an executive partner or co-director." />
+                </h5>
               </div>
             ) : (
               <div className="overflow-x-auto">

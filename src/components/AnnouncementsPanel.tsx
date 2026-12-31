@@ -22,6 +22,7 @@ import {
   AnnouncementPriority,
   AnnouncementComment,
 } from '../types';
+import InfoTip from './InfoTip';
 
 interface AnnouncementsPanelProps {
   announcements: CompanyAnnouncement[];
@@ -265,15 +266,17 @@ export default function AnnouncementsPanel({
           <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
             <Megaphone className="w-5 h-5" />
           </div>
-          <div>
-            <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">
-              Company Announcements
+          <div className="flex items-center">
+            <h3 className="text-lg font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+              <span>Company Announcements</span>
+              <InfoTip
+                text={
+                  canManage
+                    ? 'Post updates visible to all managers, owners, and staff. Everyone can comment below each post.'
+                    : 'Updates from your Manager & Boss. Join the conversation by commenting on any announcement.'
+                }
+              />
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {canManage
-                ? 'Post updates visible to all managers, owners, and staff. Everyone can comment below each post.'
-                : 'Updates from your Manager & Boss. Join the conversation by commenting on any announcement.'}
-            </p>
           </div>
         </div>
 

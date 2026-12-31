@@ -36,6 +36,7 @@ import {
   generateSingleEmployeePdfReport,
   summarizeExpensesByManager,
 } from '../utils/pdfReportGenerator';
+import InfoTip from './InfoTip';
 
 interface ReportsCenterProps {
   employees: Employee[];
@@ -419,12 +420,10 @@ export default function ReportsCenter({
                 {formatMonthDisplay(selectedMonth)}
               </span>
             </div>
-            <h3 className="text-xl font-extrabold text-slate-900 mt-1">
-              Download Complete PDF Reports
+            <h3 className="text-xl font-extrabold text-slate-900 mt-1 flex items-center gap-2">
+              <span>Download Complete PDF Reports</span>
+              <InfoTip text="Export clean PDF reports for all company operations, Other Costs & manager expenses, or a single employee." />
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Export clean PDF reports for all company operations, Other Costs & manager expenses, or a single employee.
-            </p>
           </div>
 
           {/* PDF-Only Download Action */}
@@ -1300,14 +1299,10 @@ export default function ReportsCenter({
             {/* Single Employee Shift Attendance Table */}
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h4 className="font-extrabold text-slate-900 text-sm">
-                    Complete Shift Attendance & Overtime Breakdown ({targetEmployeeRow.employee.name})
-                  </h4>
-                  <p className="text-xs text-slate-500">
-                    Chronological log of all clocked shifts, regular hours, and overtime calculated from fixed schedule ({targetEmployeeRow.employee.dutyStartTime || '09:00'} – {targetEmployeeRow.employee.dutyEndTime || '18:00'}).
-                  </p>
-                </div>
+                <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                  <span>Complete Shift Attendance & Overtime Breakdown ({targetEmployeeRow.employee.name})</span>
+                  <InfoTip text={`Chronological log of all clocked shifts, regular hours, and overtime calculated from fixed schedule (${targetEmployeeRow.employee.dutyStartTime || '09:00'} – ${targetEmployeeRow.employee.dutyEndTime || '18:00'}).`} />
+                </h4>
                 <span className="text-xs font-mono font-bold text-slate-600">
                   {singleEmployeeDetailedShifts.length} Shift(s)
                 </span>
@@ -1787,14 +1782,10 @@ export default function ReportsCenter({
             {(includeSections.payroll || includeSections.directory) && (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h4 className="font-extrabold text-slate-900 text-sm">
-                      01. Complete Personnel Directory, Designations & Payroll Ledger
-                    </h4>
-                    <p className="text-xs text-slate-500">
-                      Includes manager-assigned designations, fixed attendance / overtime windows, hours worked, overtime pay, advances, and net salary.
-                    </p>
-                  </div>
+                  <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                    <span>01. Complete Personnel Directory, Designations & Payroll Ledger</span>
+                    <InfoTip text="Includes manager-assigned designations, fixed attendance / overtime windows, hours worked, overtime pay, advances, and net salary." />
+                  </h4>
                   <span className="text-xs font-mono font-bold text-slate-600">
                     {employeeReportRows.length} Active Staff
                   </span>
@@ -1900,14 +1891,10 @@ export default function ReportsCenter({
             {includeSections.shifts && (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                  <div>
-                    <h4 className="font-extrabold text-slate-900 text-sm">
-                      02. Complete Shift Attendance & Overtime Audit Log
-                    </h4>
-                    <p className="text-xs text-slate-500">
-                      Every logged shift across all staff members for {formatMonthDisplay(selectedMonth)}.
-                    </p>
-                  </div>
+                  <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                    <span>02. Complete Shift Attendance & Overtime Audit Log</span>
+                    <InfoTip text={`Every logged shift across all staff members for ${formatMonthDisplay(selectedMonth)}.`} />
+                  </h4>
                   <span className="text-xs font-mono font-bold text-slate-600">
                     {periodAttendances.length} Total Shifts
                   </span>
@@ -1988,14 +1975,10 @@ export default function ReportsCenter({
               {includeSections.advances && (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                    <div>
-                      <h4 className="font-extrabold text-slate-900 text-sm">
-                        03. Salary Advance Requests Ledger
-                      </h4>
-                      <p className="text-xs text-slate-500">
-                        All advance requests for {formatMonthDisplay(selectedMonth)}.
-                      </p>
-                    </div>
+                    <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                      <span>03. Salary Advance Requests Ledger</span>
+                      <InfoTip text={`All advance requests for ${formatMonthDisplay(selectedMonth)}.`} />
+                    </h4>
                     <span className="text-xs font-mono font-bold text-rose-600">
                       Approved: ${companyTotals.approvedAdvances}
                     </span>
@@ -2059,14 +2042,10 @@ export default function ReportsCenter({
               {includeSections.absences && (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                    <div>
-                      <h4 className="font-extrabold text-slate-900 text-sm">
-                        04. Unauthorized & Auto-Detected Absences
-                      </h4>
-                      <p className="text-xs text-slate-500">
-                        Combined audit of manually marked and system-detected absences.
-                      </p>
-                    </div>
+                    <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                      <span>04. Unauthorized & Auto-Detected Absences</span>
+                      <InfoTip text="Combined audit of manually marked and system-detected absences." />
+                    </h4>
                     <span className="text-xs font-mono font-bold text-rose-600">
                       {companyTotals.manualAbsences + companyTotals.autoAbsencesCount} Total
                     </span>
@@ -2167,15 +2146,11 @@ export default function ReportsCenter({
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-teal-50/50">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                    <Receipt className="w-4 h-4 text-teal-600" />
-                    Other Costs & Manager Expenses ({periodExpenses.length})
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Separate expense ledger and combined total company cost.
-                  </p>
-                </div>
+                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-teal-600" />
+                  <span>Other Costs & Manager Expenses ({periodExpenses.length})</span>
+                  <InfoTip text="Separate expense ledger and combined total company cost." />
+                </h3>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold">
                     Other Costs: {formatCurrency(totalOtherCosts)}

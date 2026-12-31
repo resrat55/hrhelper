@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AuthUser, DirectMessage, MessageCategory, Employee } from '../types';
 import { playNotificationChime } from '../utils';
+import InfoTip from './InfoTip';
 
 interface MessagingCenterProps {
   currentUser: AuthUser;
@@ -331,14 +332,10 @@ export default function MessagingCenter({
             <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
               <Mail className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-extrabold text-indigo-950 text-sm">
-                Direct Communications with Operations Manager
-              </h3>
-              <p className="text-xs text-indigo-800/80 font-medium">
-                Send confidential messages regarding shift hours, wage clarifications, or leave requests.
-              </p>
-            </div>
+            <h3 className="font-extrabold text-indigo-950 text-sm flex items-center gap-2">
+              <span>Direct Communications with Operations Manager</span>
+              <InfoTip text="Send confidential messages regarding shift hours, wage clarifications, or leave requests." />
+            </h3>
           </div>
           <button
             type="button"
@@ -373,8 +370,8 @@ export default function MessagingCenter({
                   <MessageSquare className="w-4 h-4" />
                 )}
               </div>
-              <div>
-                <h3 className="font-extrabold text-slate-900 text-sm">
+              <h3 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+                <span>
                   {currentUser.role === 'boss'
                     ? 'Send Directive to Manager'
                     : currentUser.role === 'employee'
@@ -382,15 +379,17 @@ export default function MessagingCenter({
                     : managerTab === 'from-boss'
                     ? 'Reply / Send Note to Boss'
                     : 'Dispatch Message to Staff Member'}
-                </h3>
-                <p className="text-[11px] text-slate-400 font-medium">
-                  {currentUser.role === 'boss'
-                    ? 'Direct executive communication channel'
-                    : currentUser.role === 'employee'
-                    ? 'Official queries, overtime, or schedule inquiries'
-                    : 'Select employee and compose instructions or replies'}
-                </p>
-              </div>
+                </span>
+                <InfoTip
+                  text={
+                    currentUser.role === 'boss'
+                      ? 'Direct executive communication channel.'
+                      : currentUser.role === 'employee'
+                      ? 'Official queries, overtime, or schedule inquiries.'
+                      : 'Select employee and compose instructions or replies.'
+                  }
+                />
+              </h3>
             </div>
             <button
               type="button"
