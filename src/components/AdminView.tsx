@@ -360,6 +360,10 @@ export default function AdminView({
   const [empToDeleteId, setEmpToDeleteId] = useState<string>('');
   const [pendingToDeleteId, setPendingToDeleteId] = useState<string>('');
 
+  // Collapsible Employee Directory Panels (hidden by default until toggled)
+  const [showOverridePanel, setShowOverridePanel] = useState(false);
+  const [showAbsencePanel, setShowAbsencePanel] = useState(false);
+
   // Warnings & Absences States
   const [warningMessage, setWarningMessage] = useState('');
   const [warningSuccess, setWarningSuccess] = useState('');
@@ -397,6 +401,11 @@ export default function AdminView({
       setAbsenceSuccess('');
     }
   }, [selectedEmpId, focusedEmployee]);
+
+  useEffect(() => {
+    setShowOverridePanel(false);
+    setShowAbsencePanel(false);
+  }, [selectedEmpId]);
 
   useEffect(() => {
     if (activeEmployees.length > 0) {
@@ -2298,11 +2307,40 @@ export default function AdminView({
                   </div>
                 </div>
 
-                {/* Rates Override Panel */}
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                  <h4 className="font-bold text-slate-900 text-base mb-1">Set / Override Compensation & Schedule</h4>
-                  <p className="text-xs text-slate-400 mb-4 font-medium">Set direct payroll rules and weekends.</p>
-                  
+                {/* Rates Override Panel (Collapsible) */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <button
+                    type="button"
+                    id="toggle-override-rates-panel"
+                    onClick={() => setShowOverridePanel((prev) => !prev)}
+                    aria-expanded={showOverridePanel}
+                    className="w-full p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition ${showOverridePanel ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-600'}`}>
+                        <Sliders className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-slate-900 text-base leading-snug">Set / Override Compensation & Schedule</h4>
+                        <p className="text-xs text-slate-400 font-medium">Set direct payroll rules and weekends.</p>
+                      </div>
+                    </div>
+                    <span className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition ${showOverridePanel ? 'bg-indigo-50 border-indigo-200 text-indigo-600' : 'bg-slate-50 border-slate-200 text-slate-500'}`}>
+                      <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showOverridePanel ? 'rotate-180' : ''}`} />
+                    </span>
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showOverridePanel && (
+                      <motion.div
+                        key="override-rates-content"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="px-6 pb-6 pt-2 border-t border-slate-100">
                   <form onSubmit={handleOverrideRatesSubmit} className="space-y-4" id="override-rates-form">
                     <div className="grid grid-cols-2 gap-4">
                       <div className="col-span-2">
@@ -2628,6 +2666,10 @@ export default function AdminView({
                       </button>
                     )}
                   </form>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Notifications Panel */}
@@ -2669,12 +2711,47 @@ export default function AdminView({
                   </AnimatePresence>
                 </div>
 
-                {/* Unauthorized Absence Manager */}
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-                  <div>
-                    <h4 className="font-bold text-slate-900 text-base mb-1">Unauthorized Absence Manager</h4>
-                    <p className="text-xs text-slate-400">Mark unexcused absence dates.</p>
-                  </div>
+                {/* Unauthorized Absence Manager (Collapsible) */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <button
+                    type="button"
+                    id="toggle-absence-manager-panel"
+                    onClick={() => setShowAbsencePanel((prev) => !prev)}
+                    aria-expanded={showAbsencePanel}
+                    className="w-full p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition ${showAbsencePanel ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-600'}`}>
+                        <CalendarX className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="font-bold text-slate-900 text-base leading-snug">Unauthorized Absence Manager</h4>
+                          {(focusedEmployee.unauthorizedAbsences?.length || 0) > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold">
+                              {focusedEmployee.unauthorizedAbsences.length} logged
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400 font-medium">Mark unexcused absence dates.</p>
+                      </div>
+                    </div>
+                    <span className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition ${showAbsencePanel ? 'bg-rose-50 border-rose-200 text-rose-600' : 'bg-slate-50 border-slate-200 text-slate-500'}`}>
+                      <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showAbsencePanel ? 'rotate-180' : ''}`} />
+                    </span>
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showAbsencePanel && (
+                      <motion.div
+                        key="absence-manager-content"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="px-6 pb-6 pt-4 border-t border-slate-100 space-y-4">
 
                   {!isBossView && (
                     <form onSubmit={handleMarkAbsenceSubmit} className="space-y-3" id="unauthorized-absence-form">
@@ -2748,6 +2825,10 @@ export default function AdminView({
                       </div>
                     </div>
                   )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Shift Logs and Late Status Toggle */}
