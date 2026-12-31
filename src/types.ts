@@ -198,6 +198,32 @@ export interface CompanyExpense {
   updatedAt?: string;
 }
 
+export type AnnouncementPriority = 'normal' | 'important' | 'urgent';
+
+export interface AnnouncementComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'boss' | 'manager' | 'employee';
+  content: string;
+  createdAt: string;
+}
+
+export interface CompanyAnnouncement {
+  id: string;
+  companyId: string;
+  title: string;
+  content: string;
+  priority: AnnouncementPriority;
+  pinned?: boolean;
+  authorId: string;
+  authorName: string;
+  authorRole: 'boss' | 'manager';
+  comments: AnnouncementComment[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface BackendEmployeeSalarySummary {
   employeeId: string;
   employeeName: string;

@@ -212,6 +212,26 @@
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "companyId", "title", "amount", "date", "category", "paidById", "paidByName", "paidByEmail", "paidByRole", "createdAt"]
+    },
+    "CompanyAnnouncement": {
+      "title": "CompanyAnnouncement",
+      "description": "Company-wide announcements posted by managers or owners where everyone can comment, scoped by companyId",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "content": { "type": "string", "maxLength": 3000 },
+        "priority": { "type": "string", "enum": ["normal", "important", "urgent"] },
+        "pinned": { "type": "boolean" },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorRole": { "type": "string", "enum": ["boss", "manager"] },
+        "comments": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "companyId", "title", "content", "priority", "authorId", "authorName", "authorRole", "comments", "createdAt"]
     }
   },
   "firestore": {
@@ -250,6 +270,10 @@
     "/expenses/{expenseId}": {
       "schema": "CompanyExpense",
       "description": "Company operational expenses / other costs paid by managers or owners, scoped by companyId"
+    },
+    "/announcements/{announcementId}": {
+      "schema": "CompanyAnnouncement",
+      "description": "Company-wide announcements posted by managers or owners with comments from everyone"
     },
     "/test/{testId}": {
       "schema": "TestConnection",

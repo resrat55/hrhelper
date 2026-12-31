@@ -102,7 +102,8 @@ function calculateFullTimeShiftMetrics(
   emp: EmployeeStore,
   clockIn: string,
   clockOut: string,
-  dateStr?: string
+  dateStr?: string,
+  breakTaken?: boolean
 ) {
   const dStart = parseTimeToDecimal(emp.dutyStartTime || '09:00');
   let dEnd = parseTimeToDecimal(emp.dutyEndTime || '18:00');
@@ -113,26 +114,51 @@ function calculateFullTimeShiftMetrics(
   if (tOut < tIn) tOut += 24;
 
   const shiftDuration = Math.max(0, tOut - tIn);
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dayName = dateStr && dateStr.includes('-')
+    ? (() => {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        return days[new Date(y, m - 1, d).getDay()];
+      })()
+    : '';
+  const isOffDay = Boolean(dayName && Array.isArray((emp as any).daysOff) && (emp as any).daysOff.includes(dayName));
+  const isFullTime = emp.employeeType === 'full-time';
+
   let lateHours = 0;
   let earlyLeaveHours = 0;
   let overtimeHours = 0;
+  let paidHours = shiftDuration;
 
-  // 1. Late arrival
-  if (tIn > dStart) {
-    lateHours = Math.max(0, Math.min(dEnd, tIn) - dStart);
-  }
-  // 2. Early leave
-  if (tOut < dEnd) {
-    earlyLeaveHours = Math.max(0, dEnd - Math.max(dStart, tOut));
-  }
-  // 3. Early arrival overtime (arriving before scheduled duty start)
-  const earlyOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
-  // 4. Late departure overtime (working past scheduled duty end)
-  const lateOvertime = tOut > dEnd ? Math.max(0, tOut - Math.max(dEnd, tIn)) : 0;
+  if (isOffDay) {
+    const breakMode = (emp as any).breakMode || 'scheduled';
+    const breakMins = typeof (emp as any).breakTimeMinutes === 'number' ? (emp as any).breakTimeMinutes : 60;
+    const breakHours = Math.max(0, breakMins / 60);
+    if (breakMode === 'manual_checkbox') {
+      if (breakTaken !== false && breakHours > 0) {
+        paidHours = Math.max(0, shiftDuration - breakHours);
+      }
+    } else if (breakHours > 0 && shiftDuration > breakHours) {
+      paidHours = Math.max(0, shiftDuration - breakHours);
+    }
+    overtimeHours = paidHours;
+  } else {
+    // 1. Late arrival
+    if (tIn > dStart) {
+      lateHours = Math.max(0, Math.min(dEnd, tIn) - dStart);
+    }
+    // 2. Early leave
+    if (tOut < dEnd) {
+      earlyLeaveHours = Math.max(0, dEnd - Math.max(dStart, tOut));
+    }
+    // 3. Early arrival overtime (arriving before scheduled duty start)
+    const earlyOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
+    // 4. Late departure overtime (working past scheduled duty end)
+    const lateOvertime = tOut > dEnd ? Math.max(0, tOut - Math.max(dEnd, tIn)) : 0;
 
-  // Marathon shifts (>= 12h duration) exclude 1h meal break
-  const mealBreak = shiftDuration >= 12 ? 1 : 0;
-  overtimeHours = Math.max(0, earlyOvertime + lateOvertime - mealBreak);
+    // Full-time workdays never deduct meal/break hours from overtime
+    const mealBreak = !isFullTime && shiftDuration >= 12 ? 1 : 0;
+    overtimeHours = Math.max(0, earlyOvertime + lateOvertime - mealBreak);
+  }
 
   // Night shift bonus: clock-out between 12:00 AM (00:00) and 7:00 AM (07:00)
   const isNight = detectShiftType(clockIn, clockOut) === 'Night' ||
@@ -151,6 +177,7 @@ function calculateFullTimeShiftMetrics(
     earlyLeaveHours: Math.round(earlyLeaveHours * 100) / 100,
     unworkedHours: Math.round((lateHours + earlyLeaveHours) * 100) / 100,
     overtimeHours: roundedOt,
+    paidHours: Math.round(paidHours * 100) / 100,
     isNightBonus: isNight,
     nightBonusApplied: isNight,
     overtimePay,
@@ -185,15 +212,16 @@ function calculateEmployeeSalary(
     totalHours += hours;
 
     if (isFullTime) {
-      paidTotalHours += hours;
-      const metrics = calculateFullTimeShiftMetrics(emp, att.clockIn, att.clockOut, att.date);
+      const metrics = calculateFullTimeShiftMetrics(emp, att.clockIn, att.clockOut, att.date, (att as any).breakTaken);
+      const effectiveHours = metrics.paidHours;
+      paidTotalHours += effectiveHours;
       overtimeHours += metrics.overtimeHours;
       overtimePay += metrics.overtimePay;
       nightBonusesTotal += metrics.nightBonusPay;
       if (metrics.isNightBonus) {
-        nightHours += hours;
+        nightHours += effectiveHours;
       } else {
-        dayHours += hours;
+        dayHours += effectiveHours;
       }
     } else {
       const shift = detectShiftType(att.clockIn, att.clockOut);

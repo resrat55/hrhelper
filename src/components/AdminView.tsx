@@ -43,8 +43,9 @@ import {
   Sun,
   Moon,
   Receipt,
+  Megaphone,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, CompanyExpense } from '../types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, CompanyExpense, CompanyAnnouncement, AnnouncementPriority } from '../types';
 import {
   calculateEmployeeSalary,
   calculateFullTimeShiftMetrics,
@@ -63,6 +64,7 @@ import {
 import MessagingCenter from './MessagingCenter';
 import ReportsCenter from './ReportsCenter';
 import ExpensesPanel from './ExpensesPanel';
+import AnnouncementsPanel from './AnnouncementsPanel';
 
 interface AdminViewProps {
   employees: Employee[];
@@ -162,6 +164,17 @@ interface AdminViewProps {
     password?: string,
     displayName?: string
   ) => Promise<{ status: string; emailSent: boolean; message: string }>;
+  announcements?: CompanyAnnouncement[];
+  onCreateAnnouncement?: (data: {
+    title: string;
+    content: string;
+    priority: AnnouncementPriority;
+    pinned: boolean;
+  }) => Promise<void> | void;
+  onUpdateAnnouncement?: (announcement: CompanyAnnouncement) => Promise<void> | void;
+  onDeleteAnnouncement?: (announcementId: string) => Promise<void> | void;
+  onAddAnnouncementComment?: (announcementId: string, content: string) => Promise<void> | void;
+  onDeleteAnnouncementComment?: (announcementId: string, commentId: string) => Promise<void> | void;
 }
 
 export default function AdminView({
@@ -201,11 +214,17 @@ export default function AdminView({
   onUpdateExpense,
   onDeleteExpense,
   onSendInvitationLink,
+  announcements = [],
+  onCreateAnnouncement,
+  onUpdateAnnouncement,
+  onDeleteAnnouncement,
+  onAddAnnouncementComment,
+  onDeleteAnnouncementComment,
 }: AdminViewProps) {
   const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
   const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
   const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
-  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'expenses' | 'absences' | 'communications' | 'managers' | 'bosses' | 'reports'>('employees');
+  const [activeSubTab, setActiveSubTab] = useState<'employees' | 'pending-approvals' | 'advances' | 'expenses' | 'absences' | 'communications' | 'announcements' | 'managers' | 'bosses' | 'reports'>('employees');
   const [reportInitMode, setReportInitMode] = useState<'all' | 'single' | 'expenses'>('all');
   const [reportInitEmployeeId, setReportInitEmployeeId] = useState<string | undefined>(undefined);
   const [employeeSearch, setEmployeeSearch] = useState('');
@@ -761,11 +780,11 @@ export default function AdminView({
           newEmpDutyStartTime,
           newEmpDutyEndTime,
           newEmpDesignation.trim() || (newEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
-          newEmpType === 'part-time' ? breakMins : 0,
-          newEmpType === 'part-time' ? newEmpAssignedShift : undefined,
-          newEmpType === 'part-time' && newEmpBreakMode === 'scheduled' ? newEmpBreakStart : undefined,
-          newEmpType === 'part-time' && newEmpBreakMode === 'scheduled' ? newEmpBreakEnd : undefined,
-          newEmpType === 'part-time' ? newEmpBreakMode : undefined
+          breakMins,
+          newEmpAssignedShift,
+          newEmpBreakMode === 'scheduled' ? newEmpBreakStart : undefined,
+          newEmpBreakMode === 'scheduled' ? newEmpBreakEnd : undefined,
+          newEmpBreakMode
         );
         setAddEmpSuccessMsg(
           res?.message || `Created ${newEmpName.trim()} and sent an invitation link to ${trimmedEmail}.`
@@ -813,11 +832,11 @@ export default function AdminView({
         overrideDutyStartTime,
         overrideDutyEndTime,
         overrideDesignation.trim() || (overrideEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
-        overrideEmpType === 'part-time' ? breakMins : 0,
-        overrideEmpType === 'part-time' ? overrideAssignedShift : undefined,
-        overrideEmpType === 'part-time' && overrideBreakMode === 'scheduled' ? overrideBreakStart : undefined,
-        overrideEmpType === 'part-time' && overrideBreakMode === 'scheduled' ? overrideBreakEnd : undefined,
-        overrideEmpType === 'part-time' ? overrideBreakMode : undefined
+        breakMins,
+        overrideAssignedShift,
+        overrideBreakMode === 'scheduled' ? overrideBreakStart : undefined,
+        overrideBreakMode === 'scheduled' ? overrideBreakEnd : undefined,
+        overrideBreakMode
       );
       if (promotionMessage.trim()) {
         onSendWarning(focusedEmployee.id, promotionMessage.trim());
@@ -844,11 +863,11 @@ export default function AdminView({
         pendingEmpDutyStartTime,
         pendingEmpDutyEndTime,
         pendingEmpDesignation.trim() || (pendingEmpType === 'full-time' ? 'Full-Time Staff' : 'Part-Time Staff'),
-        pendingEmpType === 'part-time' ? breakMins : 0,
-        pendingEmpType === 'part-time' ? pendingEmpAssignedShift : undefined,
-        pendingEmpType === 'part-time' && pendingEmpBreakMode === 'scheduled' ? pendingEmpBreakStart : undefined,
-        pendingEmpType === 'part-time' && pendingEmpBreakMode === 'scheduled' ? pendingEmpBreakEnd : undefined,
-        pendingEmpType === 'part-time' ? pendingEmpBreakMode : undefined
+        breakMins,
+        pendingEmpAssignedShift,
+        pendingEmpBreakMode === 'scheduled' ? pendingEmpBreakStart : undefined,
+        pendingEmpBreakMode === 'scheduled' ? pendingEmpBreakEnd : undefined,
+        pendingEmpBreakMode
       );
       setPendingEmpDesignation('');
       setPendingEmpRate('20');
@@ -1325,6 +1344,29 @@ export default function AdminView({
 
         <button
           type="button"
+          id="tab-admin-announcements"
+          onClick={() => setActiveSubTab('announcements')}
+          className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
+            activeSubTab === 'announcements'
+              ? isBossView ? 'border-amber-600 text-amber-900' : 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Megaphone className={`w-4 h-4 ${isBossView ? 'text-amber-600' : 'text-indigo-600'}`} />
+          <span>Announcements</span>
+          {announcements.length > 0 && (
+            <span className={`ml-1 px-1.5 py-0.5 text-[10px] font-extrabold rounded-full ${
+              activeSubTab === 'announcements'
+                ? isBossView ? 'bg-amber-600 text-white' : 'bg-indigo-600 text-white'
+                : 'bg-slate-200 text-slate-700'
+            }`}>
+              {announcements.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           id="tab-reports-center"
           onClick={() => setActiveSubTab('reports')}
           className={`pb-3.5 px-6 font-bold text-sm border-b-2 transition flex items-center gap-2 relative shrink-0 cursor-pointer ${
@@ -1545,12 +1587,18 @@ export default function AdminView({
                           />
                         </div>
 
-                        {newEmpType === 'part-time' && (
-                          <div className="sm:col-span-2 p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                        <div className="sm:col-span-2 p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
                                 Break Time Duration
                               </label>
+                              {newEmpType === 'full-time' && (
+                                <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
+                                  Full-time: break time only applies on off days (days off).
+                                </p>
+                              )}
+                            </div>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[10px] text-slate-500 font-medium">
                                   {newEmpBreakHours}h {newEmpBreakMinutes}m
@@ -1697,7 +1745,6 @@ export default function AdminView({
                               </div>
                             )}
                           </div>
-                        )}
                         <div className="sm:col-span-2">
                           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
                             {newEmpType === 'full-time' ? 'Overtime Rate ($/hr)' : 'Hourly Rate ($/hr)'}
@@ -2425,12 +2472,18 @@ export default function AdminView({
                           required
                         />
                       </div>
-                      {overrideEmpType === 'part-time' && (
-                        <div className="col-span-2 p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                      <div className="col-span-2 p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
                               Break Time Duration (Default: 1 hr)
                             </label>
+                            {overrideEmpType === 'full-time' && (
+                              <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
+                                Full-time: break time only applies on off days (days off).
+                              </p>
+                            )}
+                          </div>
                             <div className="flex items-center gap-1.5">
                               <span className="text-[10px] text-slate-500 font-medium">
                                 {overrideBreakHours}h {overrideBreakMinutes}m
@@ -2586,7 +2639,6 @@ export default function AdminView({
                             </div>
                           )}
                         </div>
-                      )}
                       <div>
                         <label className="text-xs font-semibold text-slate-500 block mb-1">
                           {overrideEmpType === 'full-time' ? 'Overtime Rate ($/hr)' : 'Hourly Rate ($/hr)'}
@@ -2863,8 +2915,11 @@ export default function AdminView({
                           const ftMetrics = focusedEmployee.employeeType === 'full-time'
                             ? shiftMetrics
                             : null;
-                          const breakInfo = focusedEmployee.employeeType === 'part-time'
-                            ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, focusedEmployee, att.breakTaken)
+                          const isShiftOnOffDay = focusedEmployee.employeeType === 'full-time'
+                            ? Boolean(focusedEmployee.daysOff?.includes(getDayName(att.date)))
+                            : false;
+                          const breakInfo = focusedEmployee.employeeType === 'part-time' || isShiftOnOffDay
+                            ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, focusedEmployee, att.breakTaken, att.date)
                             : null;
                           return (
                             <div key={att.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center">
@@ -3253,158 +3308,6 @@ export default function AdminView({
                                 </div>
                               </div>
 
-                              {/* Break Time Duration with Coffee Mug Button for full settings */}
-                              <div className="p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
-                                <div className="flex items-center justify-between">
-                                  <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                                    Break Time Duration (Default: 1 hr)
-                                  </label>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[10px] text-slate-500 font-medium">
-                                      {pendingEmpBreakHours}h {pendingEmpBreakMinutes}m
-                                    </span>
-                                    {/* Button with only the breaktime logo (coffee mug) */}
-                                    <button
-                                      type="button"
-                                      onClick={() => setShowPendingEmpAdvBreak(!showPendingEmpAdvBreak)}
-                                      title={showPendingEmpAdvBreak ? 'Hide full break settings' : 'Open full break settings'}
-                                      className={`p-1.5 rounded-lg border transition flex items-center justify-center cursor-pointer ${
-                                        showPendingEmpAdvBreak
-                                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                                          : 'bg-white hover:bg-slate-100 text-indigo-600 border-indigo-200'
-                                      }`}
-                                    >
-                                      <Coffee className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                </div>
-
-                                <div className="space-y-1.5">
-                                  <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                                    Break Time Method
-                                  </label>
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setPendingEmpBreakMode('scheduled')}
-                                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                                        pendingEmpBreakMode === 'scheduled'
-                                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                      }`}
-                                    >
-                                      Auto Break Window
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setPendingEmpBreakMode('manual_checkbox')}
-                                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                                        pendingEmpBreakMode === 'manual_checkbox'
-                                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                      }`}
-                                    >
-                                      Fixed Hours + Checkbox
-                                    </button>
-                                  </div>
-                                  {pendingEmpBreakMode === 'manual_checkbox' && (
-                                    <p className="text-[10px] text-indigo-700 bg-white/80 border border-indigo-100 rounded-lg px-2.5 py-1.5 font-medium">
-                                      Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                  <div className="flex items-center gap-1 flex-1">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="12"
-                                      value={pendingEmpBreakHours}
-                                      onChange={(e) => setPendingEmpBreakHours(e.target.value)}
-                                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center focus:ring-2 focus:ring-indigo-500 outline-none"
-                                    />
-                                    <span className="text-[10px] font-bold text-slate-500">hrs</span>
-                                  </div>
-                                  <div className="flex items-center gap-1 flex-1">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="59"
-                                      step="5"
-                                      value={pendingEmpBreakMinutes}
-                                      onChange={(e) => setPendingEmpBreakMinutes(e.target.value)}
-                                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center focus:ring-2 focus:ring-indigo-500 outline-none"
-                                    />
-                                    <span className="text-[10px] font-bold text-slate-500">mins</span>
-                                  </div>
-                                </div>
-
-                                {/* Full settings for breaktime: ONLY OPEN WHEN MANAGER TAPS COFFEE MUG LOGO */}
-                                {showPendingEmpAdvBreak && (
-                                  <div className="pt-2 border-t border-indigo-100 space-y-3">
-                                    <div className={`grid grid-cols-1 ${pendingEmpBreakMode === 'scheduled' ? 'sm:grid-cols-2' : ''} gap-3`}>
-                                      <div>
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                                          Assigned Shift Type
-                                        </label>
-                                        <div className="grid grid-cols-2 gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={() => setPendingEmpAssignedShift('Day')}
-                                            className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                                              pendingEmpAssignedShift === 'Day'
-                                                ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
-                                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                            }`}
-                                          >
-                                            <Sun className="w-3.5 h-3.5" /> Day Shift
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setPendingEmpAssignedShift('Night')}
-                                            className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                                              pendingEmpAssignedShift === 'Night'
-                                                ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
-                                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                            }`}
-                                          >
-                                            <Moon className="w-3.5 h-3.5" /> Night Shift
-                                          </button>
-                                        </div>
-                                      </div>
-
-                                      {pendingEmpBreakMode === 'scheduled' && (
-                                        <div className="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1.5">
-                                          <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
-                                            Break Period Window (Start & End)
-                                          </label>
-                                          <div className="grid grid-cols-2 gap-2">
-                                            <div>
-                                              <span className="text-[9px] font-bold text-slate-400 block mb-0.5">Start</span>
-                                              <input
-                                                type="time"
-                                                value={pendingEmpBreakStart}
-                                                onChange={(e) => setPendingEmpBreakStart(e.target.value)}
-                                                className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
-                                              />
-                                            </div>
-                                            <div>
-                                              <span className="text-[9px] font-bold text-slate-400 block mb-0.5">End</span>
-                                              <input
-                                                type="time"
-                                                value={pendingEmpBreakEnd}
-                                                onChange={(e) => setPendingEmpBreakEnd(e.target.value)}
-                                                className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
-                                              />
-                                            </div>
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
@@ -3437,6 +3340,166 @@ export default function AdminView({
                               </div>
                             </div>
                           )}
+
+                          {/* Break Time Duration with Coffee Mug Button for full settings (Full-time: off days only) */}
+                          <div className="p-3 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                                  Break Time Duration (Default: 1 hr)
+                                </label>
+                                {pendingEmpType === 'full-time' && (
+                                  <p className="text-[10px] text-indigo-700 font-medium mt-0.5">
+                                    Full-time: break time only applies on off days (days off).
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-slate-500 font-medium">
+                                  {pendingEmpBreakHours}h {pendingEmpBreakMinutes}m
+                                </span>
+                                {/* Button with only the breaktime logo (coffee mug) */}
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPendingEmpAdvBreak(!showPendingEmpAdvBreak)}
+                                  title={showPendingEmpAdvBreak ? 'Hide full break settings' : 'Open full break settings'}
+                                  className={`p-1.5 rounded-lg border transition flex items-center justify-center cursor-pointer ${
+                                    showPendingEmpAdvBreak
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                      : 'bg-white hover:bg-slate-100 text-indigo-600 border-indigo-200'
+                                  }`}
+                                >
+                                  <Coffee className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                                Break Time Method
+                              </label>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingEmpBreakMode('scheduled')}
+                                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                    pendingEmpBreakMode === 'scheduled'
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  Auto Break Window
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingEmpBreakMode('manual_checkbox')}
+                                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                    pendingEmpBreakMode === 'manual_checkbox'
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  Fixed Hours + Checkbox
+                                </button>
+                              </div>
+                              {pendingEmpBreakMode === 'manual_checkbox' && (
+                                <p className="text-[10px] text-indigo-700 bg-white/80 border border-indigo-100 rounded-lg px-2.5 py-1.5 font-medium">
+                                  Employee sees a checkbox (defaulting to their most frequent choice across previous shifts, or checked initially) to deduct or skip these break hours when logging attendance.
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-1 flex-1">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="12"
+                                  value={pendingEmpBreakHours}
+                                  onChange={(e) => setPendingEmpBreakHours(e.target.value)}
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center focus:ring-2 focus:ring-indigo-500 outline-none"
+                                />
+                                <span className="text-[10px] font-bold text-slate-500">hrs</span>
+                              </div>
+                              <div className="flex items-center gap-1 flex-1">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="59"
+                                  step="5"
+                                  value={pendingEmpBreakMinutes}
+                                  onChange={(e) => setPendingEmpBreakMinutes(e.target.value)}
+                                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center focus:ring-2 focus:ring-indigo-500 outline-none"
+                                />
+                                <span className="text-[10px] font-bold text-slate-500">mins</span>
+                              </div>
+                            </div>
+
+                            {/* Full settings for breaktime: ONLY OPEN WHEN MANAGER TAPS COFFEE MUG LOGO */}
+                            {showPendingEmpAdvBreak && (
+                              <div className="pt-2 border-t border-indigo-100 space-y-3">
+                                <div className={`grid grid-cols-1 ${pendingEmpBreakMode === 'scheduled' ? 'sm:grid-cols-2' : ''} gap-3`}>
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                      Assigned Shift Type
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPendingEmpAssignedShift('Day')}
+                                        className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                                          pendingEmpAssignedShift === 'Day'
+                                            ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
+                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <Sun className="w-3.5 h-3.5" /> Day Shift
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setPendingEmpAssignedShift('Night')}
+                                        className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                                          pendingEmpAssignedShift === 'Night'
+                                            ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
+                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <Moon className="w-3.5 h-3.5" /> Night Shift
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {pendingEmpBreakMode === 'scheduled' && (
+                                    <div className="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1.5">
+                                      <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                                        Break Period Window (Start & End)
+                                      </label>
+                                      <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                          <span className="text-[9px] font-bold text-slate-400 block mb-0.5">Start</span>
+                                          <input
+                                            type="time"
+                                            value={pendingEmpBreakStart}
+                                            onChange={(e) => setPendingEmpBreakStart(e.target.value)}
+                                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                          />
+                                        </div>
+                                        <div>
+                                          <span className="text-[9px] font-bold text-slate-400 block mb-0.5">End</span>
+                                          <input
+                                            type="time"
+                                            value={pendingEmpBreakEnd}
+                                            onChange={(e) => setPendingEmpBreakEnd(e.target.value)}
+                                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
 
                           {/* 3. Days Off Selection */}
                           <div>
@@ -4212,6 +4275,26 @@ export default function AdminView({
             onMarkRead={onMarkMessagesRead}
             employees={employees}
             initialTargetEmployeeId={targetCommsEmployeeId}
+          />
+        </div>
+      )}
+
+      {/* Tab: Company Announcements */}
+      {activeSubTab === 'announcements' && (
+        <div className="space-y-6" id="admin-announcements-tab-content">
+          <AnnouncementsPanel
+            announcements={announcements}
+            currentUser={currentUser || {
+              id: isBossView ? 'boss-user' : 'mgr-user',
+              name: isBossView ? 'Company Owner' : 'Operations Manager',
+              email: isBossView ? 'owner@company.com' : 'manager@company.com',
+              role: isBossView ? 'boss' : 'manager',
+            }}
+            onCreateAnnouncement={onCreateAnnouncement}
+            onUpdateAnnouncement={onUpdateAnnouncement}
+            onDeleteAnnouncement={onDeleteAnnouncement}
+            onAddComment={onAddAnnouncementComment || (() => {})}
+            onDeleteComment={onDeleteAnnouncementComment}
           />
         </div>
       )}

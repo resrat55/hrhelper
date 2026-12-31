@@ -252,7 +252,8 @@ export function calculateShiftBreakAndPaidHours(
   clockIn: string,
   clockOut: string,
   employee: Employee,
-  breakTaken?: boolean
+  breakTaken?: boolean,
+  dateStr?: string
 ): {
   rawHours: number;
   breakDeductedHours: number;
@@ -275,13 +276,18 @@ export function calculateShiftBreakAndPaidHours(
   const breakMode: BreakMode = employee.breakMode || 'scheduled';
 
   const isPartTime = (employee.employeeType || 'part-time') === 'part-time';
-  if (!isPartTime) {
+  const dayName = dateStr ? getDayName(dateStr) : '';
+  const isOffDay = Boolean(dateStr && (employee.daysOff || []).includes(dayName));
+
+  // For full-time employees, break time NEVER applies on regular workdays;
+  // it ONLY applies when working on their scheduled off days (like part-time).
+  if (!isPartTime && !isOffDay) {
     return {
       rawHours,
       breakDeductedHours: 0,
       paidHours: rawHours,
       breakApplied: false,
-      breakReason: 'Full-time staff (guaranteed monthly salary)',
+      breakReason: 'Full-time workday (break applies only on off days)',
       assignedShiftType,
       shiftType,
       breakWindowStart: breakWindow.breakWindowStart,
@@ -460,7 +466,8 @@ export function calculateFullTimeShiftMetrics(
   employeeOrAtt: Employee | Attendance,
   clockInOrEmp: string | Employee,
   clockOut?: string,
-  dateStr?: string
+  dateStr?: string,
+  breakTaken?: boolean
 ): FullTimeShiftMetrics {
   let employee: Employee;
   let clockIn: string;
@@ -477,11 +484,12 @@ export function calculateFullTimeShiftMetrics(
     dateVal = att.date;
     breakTakenVal = att.breakTaken;
   } else {
-    // Called as (employee, clockIn, clockOut, dateStr)
+    // Called as (employee, clockIn, clockOut, dateStr, breakTaken)
     employee = employeeOrAtt as Employee;
     clockIn = typeof clockInOrEmp === 'string' ? clockInOrEmp : '';
     clockOutVal = clockOut || '';
     dateVal = dateStr;
+    breakTakenVal = breakTaken;
   }
 
   const dutyStartStr = employee.dutyStartTime || '09:00';
@@ -504,17 +512,24 @@ export function calculateFullTimeShiftMetrics(
 
   // Check if date falls on employee's scheduled weekend/daysOff
   const dayName = dateVal ? getDayName(dateVal) : '';
-  const isWeekendShift = (employee.daysOff || []).includes(dayName);
+  const isWeekendShift = Boolean(dateVal && (employee.daysOff || []).includes(dayName));
 
   const isPartTime = (employee.employeeType || 'part-time') === 'part-time';
+
+  // Calculate break info:
+  // - Part-time: always evaluated (exact existing behavior)
+  // - Full-time: ONLY evaluated on off days (daysOff)
+  const breakInfo = isPartTime || isWeekendShift
+    ? calculateShiftBreakAndPaidHours(clockIn, clockOutVal, employee, breakTakenVal, dateVal)
+    : undefined;
 
   let lateHours = 0;
   let earlyLeaveHours = 0;
   let overtimeHours = 0;
 
   if (isWeekendShift) {
-    // Weekend shift: all hours count as overtime
-    overtimeHours = Math.max(0, tOut - tIn);
+    // Off-day / weekend shift: paid hours after break deduction count as overtime
+    overtimeHours = breakInfo ? breakInfo.paidHours : Math.max(0, tOut - tIn);
   } else {
     // For part-time employees, fixed attendance time is ONLY for calculating overtime (no late/early-leave tracking)
     if (!isPartTime) {
@@ -530,14 +545,15 @@ export function calculateFullTimeShiftMetrics(
     // 3. Early Arrival Overtime: arrived before scheduled duty start time (e.g. 07:00 instead of 09:00 -> 2 hrs OT)
     const earlyArrivalOvertime = tIn < dStart ? Math.max(0, Math.min(dStart, tOut) - tIn) : 0;
 
-    // 4. Late Departure Overtime: worked past scheduled duty end time (e.g. worked until 20:00 instead of 18:00 -> 2 hrs OT)
+    // 4. Late Departure Overtime: worked past scheduled duty end time (e.g. worked until 22:00 instead of 19:00 -> 3 hrs OT)
     const lateDepartureOvertime = tOut > dEnd ? Math.max(0, tOut - Math.max(dEnd, tIn)) : 0;
 
     // Combined raw overtime
     const rawOvertime = earlyArrivalOvertime + lateDepartureOvertime;
 
-    // For marathon shifts (>= 12 hours duration), 1 hour standard rest/meal break is excluded
-    const mealBreak = shiftDuration >= 12 ? 1 : 0;
+    // Full-time workdays do NOT deduct break/meal hours from overtime.
+    // Part-time keeps existing marathon shift rule unchanged.
+    const mealBreak = isPartTime && shiftDuration >= 12 ? 1 : 0;
     overtimeHours = Math.max(0, rawOvertime - mealBreak);
   }
 
@@ -550,9 +566,6 @@ export function calculateFullTimeShiftMetrics(
   const overtimePay = Math.round(roundedOvertimeHours * (employee.hourlyRate || 0) * 100) / 100;
   const nightBonusPay = isNight ? (employee.nightBonus || 0) : 0;
   const totalAdditionalPay = Math.round((overtimePay + nightBonusPay) * 100) / 100;
-
-  // For part-time, also calculate break deduction metrics
-  const breakInfo = isPartTime ? calculateShiftBreakAndPaidHours(clockIn, clockOutVal, employee, breakTakenVal) : undefined;
 
   return {
     dutyStartTime: dutyStartStr,
@@ -569,6 +582,9 @@ export function calculateFullTimeShiftMetrics(
     breakDeductedHours: breakInfo?.breakDeductedHours,
     paidHours: breakInfo?.paidHours,
     breakApplied: breakInfo?.breakApplied,
+    breakReason: breakInfo?.breakReason,
+    breakWindowStart: breakInfo?.breakWindowStart,
+    breakWindowEnd: breakInfo?.breakWindowEnd,
   };
 }
 
@@ -686,16 +702,18 @@ export function calculateEmployeeSalary(
     rawTotalHours += att.hoursWorked;
 
     if (empType === 'full-time') {
-      totalHours += att.hoursWorked;
+      const metrics = calculateFullTimeShiftMetrics(att, employee);
+      const effectiveHours = metrics.paidHours !== undefined ? metrics.paidHours : att.hoursWorked;
+      totalHours += effectiveHours;
+      totalBreakHours += metrics.breakDeductedHours || 0;
       if (isNight) {
         nightShiftsCount++;
-        nightHours += att.hoursWorked;
+        nightHours += effectiveHours;
       } else {
         dayShiftsCount++;
-        dayHours += att.hoursWorked;
+        dayHours += effectiveHours;
       }
 
-      const metrics = calculateFullTimeShiftMetrics(employee, att.clockIn, att.clockOut, att.date);
       overtimeHours += metrics.overtimeHours;
       totalUnworkedHours += metrics.unworkedHours;
       totalLateHours += metrics.lateHours;

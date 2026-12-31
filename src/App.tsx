@@ -16,7 +16,7 @@ import {
   AlertTriangle,
   X,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, PlatformAdmin, CompanyExpense } from './types';
+import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, PlatformAdmin, CompanyExpense, CompanyAnnouncement, AnnouncementPriority, AnnouncementComment } from './types';
 import {
   INITIAL_EMPLOYEES,
   INITIAL_ATTENDANCE,
@@ -72,12 +72,15 @@ import {
   onCompaniesChange,
   onPlatformAdminsChange,
   onExpensesChange,
+  onAnnouncementsChange,
   syncCompanyToDb,
   deleteCompanyCascadeFromDb,
   syncPlatformAdminToDb,
   deletePlatformAdminFromDb,
   syncExpenseToDb,
   deleteExpenseFromDb,
+  syncAnnouncementToDb,
+  deleteAnnouncementFromDb,
   purgeAllDatabaseRecordsOnce,
   clearCompanyDbData,
   clearAllDbData,
@@ -384,6 +387,18 @@ export default function App() {
     return [];
   });
 
+  // Company Announcements (created by manager/boss, viewable and commentable by everyone)
+  const [announcements, setAnnouncements] = useState<CompanyAnnouncement[]>(() => {
+    const saved = localStorage.getItem('office_announcements');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+
   // User Profile Modal State (Access to details & password reset)
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
@@ -620,6 +635,17 @@ export default function App() {
       }
     );
 
+    const unsubscribeAnnouncements = onAnnouncementsChange(
+      (firestoreAnnouncements) => {
+        setIsDbLive(true);
+        setAnnouncements(firestoreAnnouncements || []);
+      },
+      (err) => {
+        setIsDbLive(false);
+        reportSyncError('Announcements sync interrupted', err);
+      }
+    );
+
     // Listen to Firebase Auth state for automatic email verification sync
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
       if (fbUser) {
@@ -641,6 +667,7 @@ export default function App() {
       unsubscribeCompanies();
       unsubscribePlatformAdmins();
       unsubscribeExpenses();
+      unsubscribeAnnouncements();
       unsubAuth();
     };
   }, []);
@@ -772,6 +799,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('office_expenses', JSON.stringify(expenses));
   }, [expenses]);
+
+  useEffect(() => {
+    localStorage.setItem('office_announcements', JSON.stringify(announcements));
+  }, [announcements]);
 
   useEffect(() => {
     localStorage.setItem('office_selected_emp', selectedEmployeeId);
@@ -1090,8 +1121,10 @@ export default function App() {
       clockOut,
       shiftType,
       hoursWorked,
-      ...(empRecord?.breakMode === 'manual_checkbox'
-        ? { breakTaken: breakTaken !== false }
+      ...(empRecord?.breakMode === 'manual_checkbox' && breakTaken !== undefined
+        ? { breakTaken }
+        : empRecord?.breakMode === 'manual_checkbox' && (empRecord?.employeeType || 'part-time') === 'part-time'
+        ? { breakTaken: true }
         : {}),
     };
     setAttendances((prev) => {
@@ -1248,8 +1281,10 @@ export default function App() {
       clockOut: clockOutTime,
       shiftType,
       hoursWorked,
-      ...(emp.breakMode === 'manual_checkbox'
-        ? { breakTaken: breakTaken !== false }
+      ...(emp.breakMode === 'manual_checkbox' && breakTaken !== undefined
+        ? { breakTaken }
+        : emp.breakMode === 'manual_checkbox' && (emp.employeeType || 'part-time') === 'part-time'
+        ? { breakTaken: true }
         : {}),
     };
 
@@ -1330,7 +1365,9 @@ export default function App() {
       hoursWorked,
       ...(breakTaken !== undefined
         ? { breakTaken }
-        : emp?.breakMode === 'manual_checkbox' && existing.breakTaken === undefined
+        : emp?.breakMode === 'manual_checkbox' &&
+          (emp?.employeeType || 'part-time') === 'part-time' &&
+          existing.breakTaken === undefined
         ? { breakTaken: true }
         : {}),
     };
@@ -2172,6 +2209,95 @@ export default function App() {
     setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
   };
 
+  // 14g. Company Announcements CRUD & Comments (strictly scoped by active companyId)
+  const handleCreateAnnouncement = async (data: {
+    title: string;
+    content: string;
+    priority: AnnouncementPriority;
+    pinned: boolean;
+  }) => {
+    if (!authUser || (authUser.role !== 'manager' && authUser.role !== 'boss')) {
+      throw new Error('Only managers and owners can create announcements.');
+    }
+    const companyId = authUser.companyId || '';
+    if (!companyId) {
+      throw new Error('Company context is required to create an announcement.');
+    }
+    const newAnnouncement: CompanyAnnouncement = {
+      id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      companyId,
+      title: data.title.trim(),
+      content: data.content.trim(),
+      priority: data.priority,
+      pinned: data.pinned,
+      authorId: authUser.id,
+      authorName: authUser.name || authUser.email,
+      authorRole: authUser.role,
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+    await syncAnnouncementToDb(newAnnouncement);
+    setAnnouncements((prev) => [newAnnouncement, ...prev.filter((a) => a.id !== newAnnouncement.id)]);
+  };
+
+  const handleUpdateAnnouncement = async (updated: CompanyAnnouncement) => {
+    if (!authUser || (authUser.role !== 'manager' && authUser.role !== 'boss')) {
+      throw new Error('Only managers and owners can update announcements.');
+    }
+    await syncAnnouncementToDb(updated);
+    setAnnouncements((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+  };
+
+  const handleDeleteAnnouncement = async (announcementId: string) => {
+    if (!authUser || (authUser.role !== 'manager' && authUser.role !== 'boss')) {
+      throw new Error('Only managers and owners can delete announcements.');
+    }
+    await deleteAnnouncementFromDb(announcementId);
+    setAnnouncements((prev) => prev.filter((a) => a.id !== announcementId));
+  };
+
+  const handleAddAnnouncementComment = async (announcementId: string, content: string) => {
+    if (!authUser || authUser.role === 'platform_admin') {
+      throw new Error('Sign in to comment on announcements.');
+    }
+    const target = announcements.find((a) => a.id === announcementId);
+    if (!target) {
+      throw new Error('Announcement not found.');
+    }
+    const newComment: AnnouncementComment = {
+      id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      authorId: authUser.id,
+      authorName: authUser.name || authUser.email,
+      authorRole: authUser.role,
+      content: content.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    const updated: CompanyAnnouncement = {
+      ...target,
+      comments: [...(Array.isArray(target.comments) ? target.comments : []), newComment].slice(-200),
+      updatedAt: new Date().toISOString(),
+    };
+    await syncAnnouncementToDb(updated);
+    setAnnouncements((prev) => prev.map((a) => (a.id === announcementId ? updated : a)));
+  };
+
+  const handleDeleteAnnouncementComment = async (announcementId: string, commentId: string) => {
+    if (!authUser || authUser.role === 'platform_admin') return;
+    const target = announcements.find((a) => a.id === announcementId);
+    if (!target) return;
+    const comment = (target.comments || []).find((c) => c.id === commentId);
+    if (!comment) return;
+    const isAdmin = authUser.role === 'boss' || authUser.role === 'manager';
+    if (!isAdmin && comment.authorId !== authUser.id) return;
+    const updated: CompanyAnnouncement = {
+      ...target,
+      comments: (target.comments || []).filter((c) => c.id !== commentId),
+      updatedAt: new Date().toISOString(),
+    };
+    await syncAnnouncementToDb(updated);
+    setAnnouncements((prev) => prev.map((a) => (a.id === announcementId ? updated : a)));
+  };
+
   // 14e. Password Reset Link Dispatcher for ALL USERS
   const handleResetPassword = async (
     email?: string
@@ -2325,6 +2451,9 @@ export default function App() {
   const companyExpenses = authUser.role === 'platform_admin'
     ? []
     : expenses.filter((ex) => matchesActiveCompany(ex.companyId));
+  const companyAnnouncements = authUser.role === 'platform_admin'
+    ? []
+    : announcements.filter((ann) => matchesActiveCompany(ann.companyId));
 
   // Active employee context if employee is logged in
   const currentEmployee = companyEmployees.find(
@@ -2599,6 +2728,9 @@ export default function App() {
                   onMarkNotificationsRead={handleMarkNotificationsRead}
                   onDismissNotification={handleDismissNotification}
                   onOpenProfile={() => setIsProfileOpen(true)}
+                  announcements={companyAnnouncements}
+                  onAddAnnouncementComment={handleAddAnnouncementComment}
+                  onDeleteAnnouncementComment={handleDeleteAnnouncementComment}
                 />
               ) : (
                 <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center shadow-xs max-w-lg mx-auto">
@@ -2657,6 +2789,12 @@ export default function App() {
                 onAddExpense={handleAddExpense}
                 onUpdateExpense={handleUpdateExpense}
                 onDeleteExpense={handleDeleteExpense}
+                announcements={companyAnnouncements}
+                onCreateAnnouncement={handleCreateAnnouncement}
+                onUpdateAnnouncement={handleUpdateAnnouncement}
+                onDeleteAnnouncement={handleDeleteAnnouncement}
+                onAddAnnouncementComment={handleAddAnnouncementComment}
+                onDeleteAnnouncementComment={handleDeleteAnnouncementComment}
                 onSendInvitationLink={sendUserInvitationLink}
               />
             </motion.div>

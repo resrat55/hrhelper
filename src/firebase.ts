@@ -28,7 +28,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss, Company, PlatformAdmin, CompanyExpense } from './types';
+import { Employee, Attendance, AdvanceRequest, DirectMessage, AssignedManager, AssignedBoss, Company, PlatformAdmin, CompanyExpense, CompanyAnnouncement } from './types';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
@@ -160,6 +160,7 @@ export const COLLECTIONS = {
   ADVANCES: 'advances',
   MESSAGES: 'messages',
   EXPENSES: 'expenses',
+  ANNOUNCEMENTS: 'announcements',
   MANAGERS: 'managers',
   BOSSES: 'bosses',
 };
@@ -192,6 +193,7 @@ export async function deleteCompanyCascadeFromDb(companyId: string): Promise<voi
       COLLECTIONS.ADVANCES,
       COLLECTIONS.MESSAGES,
       COLLECTIONS.EXPENSES,
+      COLLECTIONS.ANNOUNCEMENTS,
       COLLECTIONS.MANAGERS,
       COLLECTIONS.BOSSES,
     ];
@@ -218,6 +220,7 @@ export async function clearCompanyDbData(companyId?: string): Promise<void> {
       COLLECTIONS.ADVANCES,
       COLLECTIONS.MESSAGES,
       COLLECTIONS.EXPENSES,
+      COLLECTIONS.ANNOUNCEMENTS,
     ];
     for (const colName of collectionsToClear) {
       const snap = companyId
@@ -253,6 +256,7 @@ export async function purgeAllDatabaseRecordsOnce(): Promise<boolean> {
       COLLECTIONS.ADVANCES,
       COLLECTIONS.MESSAGES,
       COLLECTIONS.EXPENSES,
+      COLLECTIONS.ANNOUNCEMENTS,
     ];
 
     for (const colName of allCollections) {
@@ -294,6 +298,26 @@ export async function deleteExpenseFromDb(expenseId: string): Promise<void> {
   const path = `${COLLECTIONS.EXPENSES}/${expenseId}`;
   try {
     await deleteDoc(doc(db, COLLECTIONS.EXPENSES, expenseId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// Firestore CRUD Operations for Company Announcements
+export async function syncAnnouncementToDb(announcement: CompanyAnnouncement): Promise<void> {
+  const path = `${COLLECTIONS.ANNOUNCEMENTS}/${announcement.id}`;
+  try {
+    const safeData = JSON.parse(JSON.stringify(announcement));
+    await setDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, announcement.id), safeData, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAnnouncementFromDb(announcementId: string): Promise<void> {
+  const path = `${COLLECTIONS.ANNOUNCEMENTS}/${announcementId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, announcementId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -1087,6 +1111,26 @@ export function onExpensesChange(
     },
     (err) => {
       logSnapshotError(err, OperationType.LIST, COLLECTIONS.EXPENSES);
+      onError?.(err);
+    }
+  );
+}
+
+export function onAnnouncementsChange(
+  callback: (announcements: CompanyAnnouncement[]) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.ANNOUNCEMENTS),
+    (snapshot) => {
+      const list: CompanyAnnouncement[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as CompanyAnnouncement);
+      });
+      callback(list);
+    },
+    (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.ANNOUNCEMENTS);
       onError?.(err);
     }
   );

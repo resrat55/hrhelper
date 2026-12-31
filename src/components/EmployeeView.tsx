@@ -32,9 +32,11 @@ import {
   Lock,
   Unlock,
   Coffee,
+  Megaphone,
 } from 'lucide-react';
-import { Employee, Attendance, AdvanceRequest, EmployeeNotification, AuthUser, DirectMessage, MessageCategory } from '../types';
+import { Employee, Attendance, AdvanceRequest, EmployeeNotification, AuthUser, DirectMessage, MessageCategory, CompanyAnnouncement } from '../types';
 import MessagingCenter from './MessagingCenter';
+import AnnouncementsPanel from './AnnouncementsPanel';
 import {
   detectShiftType,
   calculateHoursWorked,
@@ -58,6 +60,7 @@ import {
   parseTimeToMinutes,
   formatMinutesTo24h,
   getDefaultBreakTakenForEmployee,
+  getDayName,
 } from '../utils';
 
 interface EmployeeViewProps {
@@ -94,6 +97,9 @@ interface EmployeeViewProps {
   onMarkNotificationsRead?: (employeeId: string) => void;
   onDismissNotification?: (employeeId: string, notifId: string) => void;
   onOpenProfile?: () => void;
+  announcements?: CompanyAnnouncement[];
+  onAddAnnouncementComment?: (announcementId: string, content: string) => Promise<void> | void;
+  onDeleteAnnouncementComment?: (announcementId: string, commentId: string) => Promise<void> | void;
 }
 
 export default function EmployeeView({
@@ -120,12 +126,15 @@ export default function EmployeeView({
   onMarkNotificationsRead,
   onDismissNotification,
   onOpenProfile,
+  announcements = [],
+  onAddAnnouncementComment,
+  onDeleteAnnouncementComment,
 }: EmployeeViewProps) {
   const activeCurrencySymbol = currencySymbol || company?.currencySymbol || '$';
   const activeCurrencyCode = currencyCode || company?.currencyCode || 'USD';
   const formatCurrency = (amount: number) => baseFormatCurrency(amount, activeCurrencySymbol, activeCurrencyCode);
   const employee = employees.find((e) => e.id === selectedEmployeeId) || employees[0];
-  const [employeeTab, setEmployeeTab] = useState<'shifts' | 'advances' | 'inbox' | 'messages'>('shifts');
+  const [employeeTab, setEmployeeTab] = useState<'shifts' | 'advances' | 'inbox' | 'messages' | 'announcements'>('shifts');
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState<Attendance | null>(null);
 
@@ -148,10 +157,21 @@ export default function EmployeeView({
   const configuredBreakHoursLabel = `${Math.floor(configuredBreakMinutes / 60)}h${configuredBreakMinutes % 60 > 0 ? ` ${configuredBreakMinutes % 60}m` : ''}`;
   const isManualBreakMode = Boolean(
     employee &&
-      employee.employeeType === 'part-time' &&
       employee.breakMode === 'manual_checkbox' &&
       configuredBreakMinutes > 0
   );
+  const isOffDayForDate = (dateStr?: string): boolean => {
+    if (!employee || !dateStr) return false;
+    const dayName = getDayName(dateStr);
+    return (employee.daysOff || []).includes(dayName);
+  };
+  const shouldShowBreakCheckboxForDate = (dateStr?: string): boolean => {
+    if (!isManualBreakMode || !employee) return false;
+    // Part-time: always show when manual_checkbox mode is enabled
+    if ((employee.employeeType || 'part-time') !== 'full-time') return true;
+    // Full-time: show ONLY on scheduled off days
+    return isOffDayForDate(dateStr);
+  };
   const breakPref = useMemo(
     () => getDefaultBreakTakenForEmployee(employee?.id, attendances),
     [employee?.id, attendances]
@@ -452,7 +472,8 @@ export default function EmployeeView({
     const chosenCheckOut = punchTimeOverride || effectivePunchTime;
     const targetMonth = activeCheckIn.date.slice(0, 7);
     if (onCheckOut) {
-      const res = onCheckOut(employee.id, chosenCheckOut, isManualBreakMode ? checkOutBreakTaken : undefined);
+      const showCheckOutBreak = shouldShowBreakCheckboxForDate(activeCheckIn.date);
+      const res = onCheckOut(employee.id, chosenCheckOut, showCheckOutBreak ? checkOutBreakTaken : undefined);
       showAttendanceFeedback(res.success ? 'success' : 'error', res.message);
       if (res.success) {
         setPunchTimeOverride('');
@@ -463,12 +484,13 @@ export default function EmployeeView({
       }
     } else {
       // Fallback if onCheckOut prop not provided
+      const showCheckOutBreak = shouldShowBreakCheckboxForDate(activeCheckIn.date);
       const res = onAddAttendance(
         employee.id,
         activeCheckIn.date,
         activeCheckIn.clockIn,
         chosenCheckOut,
-        isManualBreakMode ? checkOutBreakTaken : undefined
+        showCheckOutBreak ? checkOutBreakTaken : undefined
       );
       if (res && !res.success) {
         showAttendanceFeedback('error', res.message);
@@ -497,12 +519,13 @@ export default function EmployeeView({
         );
         return;
       }
+      const showAddBreak = shouldShowBreakCheckboxForDate(addDate);
       const res = onAddAttendance(
         employee.id,
         addDate,
         addClockIn,
         addClockOut,
-        isManualBreakMode ? addBreakTaken : undefined
+        showAddBreak ? addBreakTaken : undefined
       );
       if (res && !res.success) {
         showAttendanceFeedback('error', res.message);
@@ -584,12 +607,13 @@ export default function EmployeeView({
         );
         return;
       }
+      const showEditBreak = shouldShowBreakCheckboxForDate(editDate);
       const res = onEditAttendance(
         showEditModal.id,
         editDate,
         editClockIn,
         editClockOut,
-        isManualBreakMode ? editBreakTaken : undefined
+        showEditBreak ? editBreakTaken : undefined
       );
       if (res && !res.success) {
         showAttendanceFeedback('error', res.message);
@@ -1107,10 +1131,27 @@ export default function EmployeeView({
                   : 'border-transparent text-slate-400 hover:text-slate-600'
               }`}
             >
-              <MessageSquare className="w-4 h-4" /> Inbox & Announcements
+              <MessageSquare className="w-4 h-4" /> Inbox & Notices
               {unreadCount > 0 && (
                 <span className="bg-rose-500 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shadow-xs flex items-center gap-1">
                   <Bell className="w-2.5 h-2.5" /> {unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              id="tab-employee-announcements"
+              onClick={() => setEmployeeTab('announcements')}
+              className={`pb-3 px-4 font-bold text-xs sm:text-sm border-b-2 transition flex items-center gap-2 shrink-0 relative cursor-pointer ${
+                employeeTab === 'announcements'
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              <Megaphone className="w-4 h-4" /> Announcements
+              {announcements.length > 0 && (
+                <span className="bg-indigo-100 text-indigo-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
+                  {announcements.length}
                 </span>
               )}
             </button>
@@ -1295,7 +1336,7 @@ export default function EmployeeView({
                       : `Check In (${format24hTo12h(effectivePunchTime)})`}
                   </button>
 
-                  {activeCheckIn && isManualBreakMode && (
+                  {activeCheckIn && shouldShowBreakCheckboxForDate(activeCheckIn.date) && (
                     <label
                       className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-2 select-none cursor-pointer transition ${
                         checkOutBreakTaken
@@ -1453,9 +1494,10 @@ export default function EmployeeView({
                         const ftMetrics = employee.employeeType === 'full-time'
                           ? shiftMetrics
                           : null;
-                        const breakInfo = employee.employeeType === 'part-time'
-                          ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, employee, att.breakTaken)
-                          : null;
+                        const breakInfo =
+                          employee.employeeType === 'part-time' || isOffDayForDate(att.date)
+                            ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, employee, att.breakTaken, att.date)
+                            : null;
                         const isWithin2Days = isAttendanceWithinEditableWindow(att.date, todayStr);
                         // First check manager lock or unlock; if locked, only allow 2 days before
                         const canModify = canEmployeeEditAttendance(att.date, isEditUnlockedByManager, todayStr);
@@ -2083,6 +2125,27 @@ export default function EmployeeView({
             </div>
           )}
 
+          {/* Active tab: Company Announcements (View & Comment) */}
+          {employeeTab === 'announcements' && (
+            <div id="employee-announcements-tab-content">
+              <AnnouncementsPanel
+                announcements={announcements}
+                currentUser={
+                  currentUser || {
+                    id: employee.id,
+                    name: employee.name,
+                    email: employee.email || `${employee.name.toLowerCase().replace(/\s+/g, '')}@company.com`,
+                    role: 'employee',
+                    employeeId: employee.id,
+                    companyId: employee.companyId,
+                  }
+                }
+                onAddComment={onAddAnnouncementComment || (() => {})}
+                onDeleteComment={onDeleteAnnouncementComment}
+              />
+            </div>
+          )}
+
           {/* Active tab: Direct Messages with Manager */}
           {employeeTab === 'messages' && (
             <div id="messages-tab-content">
@@ -2237,7 +2300,7 @@ export default function EmployeeView({
                     </div>
                   </div>
 
-                  {isManualBreakMode && (
+                  {shouldShowBreakCheckboxForDate(addDate) && (
                     <label
                       htmlFor="add-attendance-break-checkbox"
                       className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition select-none ${
@@ -2280,13 +2343,15 @@ export default function EmployeeView({
                       clockOut: addClockOut,
                       hoursWorked: liveHoursAdd,
                       shiftType: liveShiftTypeAdd,
+                      ...(shouldShowBreakCheckboxForDate(addDate) ? { breakTaken: addBreakTaken } : {}),
                     };
                     const ftMetrics = calculateFullTimeShiftMetrics(dummyAtt, employee);
                     const otPay = Math.round(ftMetrics.overtimeHours * employee.hourlyRate * 100) / 100;
+                    const isAddOffDay = isOffDayForDate(addDate);
                     return (
                       <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2 text-xs text-slate-600">
                         <div className="flex justify-between items-center border-b border-slate-200 pb-1.5 font-bold text-slate-800">
-                          <span>Full-Time Shift Audit</span>
+                          <span>Full-Time Shift Audit {isAddOffDay ? '• Off Day' : ''}</span>
                           <span className="text-[10px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 font-mono">
                             Duty: {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
                           </span>
@@ -2295,6 +2360,12 @@ export default function EmployeeView({
                           <span className="font-semibold text-slate-500">Logged Shift Duration:</span>
                           <span className="font-bold text-slate-800">{liveHoursAdd} hours</span>
                         </div>
+                        {isAddOffDay && (ftMetrics.breakDeductedHours || 0) > 0 && (
+                          <div className="flex justify-between text-amber-700 font-semibold">
+                            <span>Off-Day Break Deducted:</span>
+                            <span className="font-bold">-{ftMetrics.breakDeductedHours} hrs</span>
+                          </div>
+                        )}
                         {ftMetrics.overtimeHours > 0 ? (
                           <div className="flex justify-between text-emerald-700 font-semibold">
                             <span>Overtime ({ftMetrics.overtimeHours} hrs at ${employee.hourlyRate}/hr):</span>
@@ -2534,7 +2605,7 @@ export default function EmployeeView({
                     </div>
                   </div>
 
-                  {isManualBreakMode && (
+                  {shouldShowBreakCheckboxForDate(editDate) && (
                     <label
                       htmlFor="edit-attendance-break-checkbox"
                       className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition select-none ${
@@ -2574,13 +2645,15 @@ export default function EmployeeView({
                       clockOut: editClockOut,
                       hoursWorked: liveHoursEdit,
                       shiftType: liveShiftTypeEdit,
+                      ...(shouldShowBreakCheckboxForDate(editDate) ? { breakTaken: editBreakTaken } : {}),
                     };
                     const ftMetrics = calculateFullTimeShiftMetrics(dummyAtt, employee);
                     const otPay = Math.round(ftMetrics.overtimeHours * employee.hourlyRate * 100) / 100;
+                    const isEditOffDay = isOffDayForDate(editDate);
                     return (
                       <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2 text-xs text-slate-600">
                         <div className="flex justify-between items-center border-b border-slate-200 pb-1.5 font-bold text-slate-800">
-                          <span>Full-Time Shift Audit</span>
+                          <span>Full-Time Shift Audit {isEditOffDay ? '• Off Day' : ''}</span>
                           <span className="text-[10px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 font-mono">
                             Duty: {employee.dutyStartTime || '09:00'} – {employee.dutyEndTime || '18:00'}
                           </span>
@@ -2589,6 +2662,12 @@ export default function EmployeeView({
                           <span className="font-semibold text-slate-500">Logged Shift Duration:</span>
                           <span className="font-bold text-slate-800">{liveHoursEdit} hours</span>
                         </div>
+                        {isEditOffDay && (ftMetrics.breakDeductedHours || 0) > 0 && (
+                          <div className="flex justify-between text-amber-700 font-semibold">
+                            <span>Off-Day Break Deducted:</span>
+                            <span className="font-bold">-{ftMetrics.breakDeductedHours} hrs</span>
+                          </div>
+                        )}
                         {ftMetrics.overtimeHours > 0 ? (
                           <div className="flex justify-between text-emerald-700 font-semibold">
                             <span>Overtime ({ftMetrics.overtimeHours} hrs at ${employee.hourlyRate}/hr):</span>

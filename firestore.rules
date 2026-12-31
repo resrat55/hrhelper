@@ -219,5 +219,44 @@ service cloud.firestore {
         && incoming().category in ['Food & Refreshments', 'Transport', 'Office Supplies', 'Utilities', 'Maintenance', 'Other'];
       allow delete: if isValidId(expenseId);
     }
+
+    // Company Announcements (created by manager/boss, viewable and commentable by everyone in the company)
+    match /announcements/{announcementId} {
+      allow read: if true;
+      allow create: if isValidId(announcementId)
+        && incoming().id == announcementId
+        && incoming().companyId is string
+        && incoming().companyId.size() > 0
+        && incoming().companyId.size() <= 128
+        && incoming().title is string
+        && incoming().title.size() > 0
+        && incoming().title.size() <= 160
+        && incoming().content is string
+        && incoming().content.size() > 0
+        && incoming().content.size() <= 3000
+        && incoming().priority in ['normal', 'important', 'urgent']
+        && incoming().authorId is string
+        && incoming().authorId.size() <= 128
+        && incoming().authorName is string
+        && incoming().authorName.size() <= 120
+        && incoming().authorRole in ['boss', 'manager']
+        && incoming().comments is list
+        && incoming().comments.size() <= 200
+        && incoming().createdAt is string
+        && incoming().createdAt.size() <= 50;
+      allow update: if isValidId(announcementId)
+        && incoming().id == announcementId
+        && incoming().companyId == resource.data.companyId
+        && incoming().title is string
+        && incoming().title.size() > 0
+        && incoming().title.size() <= 160
+        && incoming().content is string
+        && incoming().content.size() > 0
+        && incoming().content.size() <= 3000
+        && incoming().priority in ['normal', 'important', 'urgent']
+        && incoming().comments is list
+        && incoming().comments.size() <= 200;
+      allow delete: if isValidId(announcementId);
+    }
   }
 }

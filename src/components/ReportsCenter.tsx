@@ -292,11 +292,14 @@ export default function ReportsCenter({
 
     return targetEmployeeRow.shifts.map((att) => {
       const metrics = calculateFullTimeShiftMetrics(att, emp);
-      const breakInfo =
-        emp.employeeType === 'part-time'
-          ? calculateShiftBreakAndPaidHours(att.clockIn, att.clockOut, emp, att.breakTaken)
-          : null;
-      const effectivePaidHours = breakInfo ? breakInfo.paidHours : att.hoursWorked;
+      const breakInfo = calculateShiftBreakAndPaidHours(
+        att.clockIn,
+        att.clockOut,
+        emp,
+        att.breakTaken,
+        att.date
+      );
+      const effectivePaidHours = breakInfo.paidHours;
       const regHours = Math.max(
         0,
         Math.round((effectivePaidHours - metrics.overtimeHours) * 100) / 100
