@@ -81,7 +81,25 @@ export default function ExpensesPanel({
   const [selectedPayerKey, setSelectedPayerKey] = useState<string>('self');
   const [editingExpense, setEditingExpense] = useState<CompanyExpense | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const parseErrorMessage = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.error) return String(parsed.error);
+    } catch {}
+    return raw || fallback;
+  };
+
+  const showSuccessNotice = (msg: string) => {
+    setFormSuccess(msg);
+    setTimeout(() => {
+      setFormSuccess((prev) => (prev === msg ? null : prev));
+    }, 4000);
+  };
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | ExpenseCategory>('all');
@@ -228,6 +246,7 @@ export default function ExpensesPanel({
     }
 
     setIsSaving(true);
+    setFormSuccess(null);
     try {
       if (editingExpense) {
         await onUpdateExpense({
@@ -243,6 +262,8 @@ export default function ExpensesPanel({
           paidByRole: chosenPayer.role,
           updatedAt: new Date().toISOString(),
         });
+        resetForm();
+        showSuccessNotice(`Updated "${trimmedTitle}" (${fmt(Math.round(numericAmount * 100) / 100)}) for ${date}.`);
       } else {
         await onAddExpense({
           title: trimmedTitle,
@@ -255,12 +276,30 @@ export default function ExpensesPanel({
           paidByEmail: chosenPayer.email,
           paidByRole: chosenPayer.role,
         });
+        resetForm();
+        showSuccessNotice(`Saved "${trimmedTitle}" (${fmt(Math.round(numericAmount * 100) / 100)}) for ${date}.`);
       }
-      resetForm();
-    } catch (err: any) {
-      setFormError(err?.message || 'Failed to save cost entry.');
+    } catch (err: unknown) {
+      setFormError(parseErrorMessage(err, 'Failed to save cost entry.'));
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleDelete = async (exp: CompanyExpense) => {
+    setFormError(null);
+    setFormSuccess(null);
+    setDeletingId(exp.id);
+    try {
+      await onDeleteExpense(exp.id);
+      if (editingExpense?.id === exp.id) {
+        resetForm();
+      }
+      showSuccessNotice(`Deleted "${exp.title}".`);
+    } catch (err: unknown) {
+      setFormError(parseErrorMessage(err, `Failed to delete "${exp.title}".`));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -331,6 +370,13 @@ export default function ExpensesPanel({
           {formError && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-bold">
               {formError}
+            </div>
+          )}
+
+          {formSuccess && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-xs font-bold flex items-center gap-2">
+              <Check className="w-4 h-4 shrink-0" />
+              <span>{formSuccess}</span>
             </div>
           )}
 
@@ -640,8 +686,9 @@ export default function ExpensesPanel({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteExpense(exp.id)}
-                          className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer"
+                          onClick={() => handleDelete(exp)}
+                          disabled={deletingId === exp.id}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 disabled:opacity-40 text-slate-500 hover:text-rose-600 transition cursor-pointer"
                           title="Delete cost"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

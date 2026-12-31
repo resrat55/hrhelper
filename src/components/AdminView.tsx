@@ -363,7 +363,7 @@ export default function AdminView({
   // Warnings & Absences States
   const [warningMessage, setWarningMessage] = useState('');
   const [warningSuccess, setWarningSuccess] = useState('');
-  const [absenceDate, setAbsenceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [absenceDate, setAbsenceDate] = useState(getLocalTodayDateStr());
   const [absenceError, setAbsenceError] = useState('');
   const [absenceSuccess, setAbsenceSuccess] = useState('');
 
@@ -481,8 +481,8 @@ export default function AdminView({
     [suspendedEmployees]
   );
 
-  // Month navigation & storage
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  // Month navigation & storage (local timezone to match shift/expense entry dates)
+  const currentMonthKey = getLocalTodayDateStr().slice(0, 7);
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     set.add(currentMonthKey);
@@ -501,9 +501,7 @@ export default function AdminView({
   }, [currentMonthKey, validAttendances, validAdvances, expenses]);
 
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    // Default to current month or latest available month
-    const cur = new Date().toISOString().slice(0, 7);
-    return cur;
+    return getLocalTodayDateStr().slice(0, 7);
   });
 
   const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
@@ -616,10 +614,12 @@ export default function AdminView({
       if (advanceStatusFilter !== 'all' && adv.status !== advanceStatusFilter) return false;
       if (advancePeriodFilter === 'today') {
         const demoToday = '2026-07-12';
-        const realTodayStr = new Date().toISOString().split('T')[0];
+        const realTodayStr = getLocalTodayDateStr();
         if (adv.date !== demoToday && adv.date !== realTodayStr) return false;
       } else if (advancePeriodFilter === 'recent') {
-        const threeDaysAgoReal = new Date(Date.now() - 3 * 86400000).toISOString().split('T')[0];
+        const threeDaysAgoDate = new Date();
+        threeDaysAgoDate.setDate(threeDaysAgoDate.getDate() - 3);
+        const threeDaysAgoReal = `${threeDaysAgoDate.getFullYear()}-${String(threeDaysAgoDate.getMonth() + 1).padStart(2, '0')}-${String(threeDaysAgoDate.getDate()).padStart(2, '0')}`;
         if (adv.date < '2026-07-10' && adv.date < threeDaysAgoReal) return false;
       } else if (selectedMonth !== 'all') {
         if (!adv.date.startsWith(selectedMonth)) return false;
@@ -4148,8 +4148,24 @@ export default function AdminView({
           selectedMonth={selectedMonth}
           periodLabel={formatMonthDisplay(selectedMonth)}
           totalPayrollCost={totalOfficeNetLiability}
-          onAddExpense={onAddExpense || (() => {})}
-          onUpdateExpense={onUpdateExpense || (() => {})}
+          onAddExpense={async (exp) => {
+            if (onAddExpense) {
+              await onAddExpense(exp);
+              const expMonth = exp.date?.slice(0, 7);
+              if (expMonth && selectedMonth !== 'all' && selectedMonth !== expMonth) {
+                setSelectedMonth(expMonth);
+              }
+            }
+          }}
+          onUpdateExpense={async (exp) => {
+            if (onUpdateExpense) {
+              await onUpdateExpense(exp);
+              const expMonth = exp.date?.slice(0, 7);
+              if (expMonth && selectedMonth !== 'all' && selectedMonth !== expMonth) {
+                setSelectedMonth(expMonth);
+              }
+            }
+          }}
           onDeleteExpense={onDeleteExpense || (() => {})}
         />
       )}

@@ -105,6 +105,26 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+function logSnapshotError(error: unknown, operationType: OperationType, path: string | null): void {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map((provider) => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Listener Error: ', JSON.stringify(errInfo));
+}
+
 // Connectivity test mandated by Firebase Skill
 export async function testFirestoreConnection(): Promise<boolean> {
   const path = 'test/connection';
@@ -896,8 +916,8 @@ export function subscribeToFirestore(
       onEmployeesChange(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.EMPLOYEES);
       onError?.(err);
-      handleFirestoreError(err, OperationType.GET, COLLECTIONS.EMPLOYEES);
     }
   );
 
@@ -911,8 +931,8 @@ export function subscribeToFirestore(
       onAttendanceChange(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.ATTENDANCE);
       onError?.(err);
-      handleFirestoreError(err, OperationType.GET, COLLECTIONS.ATTENDANCE);
     }
   );
 
@@ -926,8 +946,8 @@ export function subscribeToFirestore(
       onAdvancesChange(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.ADVANCES);
       onError?.(err);
-      handleFirestoreError(err, OperationType.GET, COLLECTIONS.ADVANCES);
     }
   );
 
@@ -941,8 +961,8 @@ export function subscribeToFirestore(
       onMessagesChange(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.MESSAGES);
       onError?.(err);
-      handleFirestoreError(err, OperationType.GET, COLLECTIONS.MESSAGES);
     }
   );
 
@@ -958,8 +978,8 @@ export function subscribeToFirestore(
         onManagersChange(list);
       },
       (err) => {
+        logSnapshotError(err, OperationType.LIST, COLLECTIONS.MANAGERS);
         onError?.(err);
-        handleFirestoreError(err, OperationType.GET, COLLECTIONS.MANAGERS);
       }
     );
   }
@@ -976,8 +996,8 @@ export function subscribeToFirestore(
         onBossesChange(list);
       },
       (err) => {
+        logSnapshotError(err, OperationType.LIST, COLLECTIONS.BOSSES);
         onError?.(err);
-        handleFirestoreError(err, OperationType.GET, COLLECTIONS.BOSSES);
       }
     );
   }
@@ -992,7 +1012,10 @@ export function subscribeToFirestore(
   };
 }
 
-export function onBossesChange(callback: (bosses: AssignedBoss[]) => void) {
+export function onBossesChange(
+  callback: (bosses: AssignedBoss[]) => void,
+  onError?: (err: Error) => void
+) {
   return onSnapshot(
     collection(db, COLLECTIONS.BOSSES),
     (snapshot) => {
@@ -1003,7 +1026,8 @@ export function onBossesChange(callback: (bosses: AssignedBoss[]) => void) {
       callback(list);
     },
     (err) => {
-      handleFirestoreError(err, OperationType.GET, COLLECTIONS.BOSSES);
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.BOSSES);
+      onError?.(err);
     }
   );
 }
@@ -1022,8 +1046,8 @@ export function onCompaniesChange(
       callback(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.COMPANIES);
       onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.COMPANIES);
     }
   );
 }
@@ -1042,8 +1066,8 @@ export function onPlatformAdminsChange(
       callback(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.PLATFORM_ADMINS);
       onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.PLATFORM_ADMINS);
     }
   );
 }
@@ -1062,8 +1086,8 @@ export function onExpensesChange(
       callback(list);
     },
     (err) => {
+      logSnapshotError(err, OperationType.LIST, COLLECTIONS.EXPENSES);
       onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.EXPENSES);
     }
   );
 }

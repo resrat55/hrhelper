@@ -269,7 +269,7 @@ export default function EmployeeView({
     return monthKey;
   };
 
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const currentMonthKey = getLocalTodayDateStr().slice(0, 7);
 
   // All attendances and advances for this employee
   const allEmpAttendances = useMemo(

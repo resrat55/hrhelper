@@ -42,6 +42,7 @@ import {
   calculateHoursWorked,
   calculateFullTimeShiftMetrics,
   playNotificationChime,
+  getLocalTodayDateStr,
 } from '../utils';
 import {
   verifyGeofenceViaApi,
@@ -106,7 +107,7 @@ export default function GeofencedAttendanceModal({
 
   // Attendance Form States (Unlocked when inside perimeter)
   const [attendanceDate, setAttendanceDate] = useState<string>(() => {
-    return new Date().toISOString().split('T')[0];
+    return getLocalTodayDateStr();
   });
   const [clockIn, setClockIn] = useState<string>('09:00');
   const [clockOut, setClockOut] = useState<string>('17:00');

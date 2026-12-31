@@ -13,6 +13,8 @@ import {
   Coins,
   Copy,
   Check,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { Employee, Attendance, AdvanceRequest, AuthUser, EmployeeNotification, DirectMessage, MessageCategory, AssignedManager, AssignedBoss, ShiftType, BreakMode, Company, PlatformAdmin, CompanyExpense } from './types';
 import {
@@ -238,7 +240,7 @@ export default function App() {
           unauthorizedAbsences: Array.isArray(emp.unauthorizedAbsences) ? emp.unauthorizedAbsences : [],
           notifications: Array.isArray(emp.notifications) ? emp.notifications : ensureEmployeeNotifications(emp),
           seenNotificationIds: Array.isArray(emp.seenNotificationIds) ? emp.seenNotificationIds : [],
-          createdAt: emp.createdAt || new Date().toISOString().split('T')[0],
+          createdAt: emp.createdAt || getLocalTodayDateStr(),
         };
       });
     } catch {
@@ -395,11 +397,23 @@ export default function App() {
   const [isDbLive, setIsDbLive] = useState(true);
   const [backendApiStatus, setBackendApiStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [employeesLoaded, setEmployeesLoaded] = useState(false);
   const [managersLoaded, setManagersLoaded] = useState(false);
   const [bossesLoaded, setBossesLoaded] = useState(false);
   const [companiesLoaded, setCompaniesLoaded] = useState(false);
   const [platformAdminsLoaded, setPlatformAdminsLoaded] = useState(false);
+
+  const reportSyncError = (context: string, err: unknown) => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    let detail = raw;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.error) detail = String(parsed.error);
+    } catch {}
+    console.error(`[Sync Error] ${context}:`, err);
+    setSyncError(`${context}: ${detail || 'Unable to sync with database.'}`);
+  };
 
   // Verify full-stack backend health
   useEffect(() => {
@@ -546,7 +560,8 @@ export default function App() {
         setMessages(nonDemo);
       },
       (err) => {
-        console.warn('Firestore subscription status:', err);
+        setIsDbLive(false);
+        reportSyncError('Live sync interrupted', err);
       },
       (firestoreManagers) => {
         setIsDbLive(true);
@@ -558,10 +573,17 @@ export default function App() {
       }
     );
 
-    const unsubscribeBosses = onBossesChange((firestoreBosses) => {
-      setBosses(deduplicateBosses(firestoreBosses || []));
-      setBossesLoaded(true);
-    });
+    const unsubscribeBosses = onBossesChange(
+      (firestoreBosses) => {
+        setIsDbLive(true);
+        setBosses(deduplicateBosses(firestoreBosses || []));
+        setBossesLoaded(true);
+      },
+      (err) => {
+        setIsDbLive(false);
+        reportSyncError('Owners sync interrupted', err);
+      }
+    );
 
     const unsubscribeCompanies = onCompaniesChange(
       (firestoreCompanies) => {
@@ -569,7 +591,10 @@ export default function App() {
         setCompanies(deduplicateCompanies(firestoreCompanies || []));
         setCompaniesLoaded(true);
       },
-      (err) => console.warn('Companies subscription notice:', err)
+      (err) => {
+        setIsDbLive(false);
+        reportSyncError('Companies sync interrupted', err);
+      }
     );
 
     const unsubscribePlatformAdmins = onPlatformAdminsChange(
@@ -578,7 +603,10 @@ export default function App() {
         setPlatformAdmins(deduplicatePlatformAdmins(firestoreAdmins || []));
         setPlatformAdminsLoaded(true);
       },
-      (err) => console.warn('Platform admins subscription notice:', err)
+      (err) => {
+        setIsDbLive(false);
+        reportSyncError('Admins sync interrupted', err);
+      }
     );
 
     const unsubscribeExpenses = onExpensesChange(
@@ -586,7 +614,10 @@ export default function App() {
         setIsDbLive(true);
         setExpenses(deduplicateExpenses(firestoreExpenses || []));
       },
-      (err) => console.warn('Expenses subscription notice:', err)
+      (err) => {
+        setIsDbLive(false);
+        reportSyncError('Other costs sync interrupted', err);
+      }
     );
 
     // Listen to Firebase Auth state for automatic email verification sync
@@ -758,26 +789,9 @@ export default function App() {
     }
   }, [employees, selectedEmployeeId]);
 
-  // Clean up any lingering attendances or advances belonging to deleted employees
-  useEffect(() => {
-    if (employees.length > 0) {
-      const validEmpIds = new Set(employees.map((e) => e.id));
-      const orphanedAtts = attendances.filter((a) => !validEmpIds.has(a.employeeId));
-      if (orphanedAtts.length > 0) {
-        setAttendances((prev) => prev.filter((a) => validEmpIds.has(a.employeeId)));
-        orphanedAtts.forEach((orph) => {
-          deleteAttendanceFromDb(orph.id).catch(() => {});
-        });
-      }
-      const orphanedAdvs = advances.filter((ad) => !validEmpIds.has(ad.employeeId));
-      if (orphanedAdvs.length > 0) {
-        setAdvances((prev) => prev.filter((ad) => validEmpIds.has(ad.employeeId)));
-        orphanedAdvs.forEach((orph) => {
-          deleteAdvanceFromDb(orph.id).catch(() => {});
-        });
-      }
-    }
-  }, [employees, attendances, advances]);
+  // NOTE: Automatic Firestore deletion of "orphaned" attendances/advances during reload was removed
+  // because stale/partial local state before Firestore finishes syncing can permanently wipe real records.
+  // Explicit cleanup happens inside handleDeleteEmployee when a manager deletes an employee.
 
   // --- ACTIONS ---
   // 1. Add Employee (with mandatory email verification dispatch)
@@ -831,7 +845,7 @@ export default function App() {
       nightBonus,
       warnings: ['Welcome to your personal workspace!'],
       unauthorizedAbsences: [],
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: getLocalTodayDateStr(),
       daysOff,
       isApproved: true,
       emailVerified: alreadyVerified,
@@ -847,7 +861,7 @@ export default function App() {
       assignedShiftType: inviterShift,
     };
     setEmployees((prev) => [...prev, newEmp]);
-    await syncEmployeeToDb(newEmp).catch(console.error);
+    await syncEmployeeToDb(newEmp).catch((err) => reportSyncError('Failed to save employee', err));
     if (!selectedEmployeeId) setSelectedEmployeeId(newEmp.id);
     return provResult;
   };
@@ -876,7 +890,7 @@ export default function App() {
       nightBonus: 0,
       warnings: ['Your account has been registered. Please wait for your company Manager to approve.'],
       unauthorizedAbsences: [],
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: getLocalTodayDateStr(),
       daysOff: ['Saturday', 'Sunday'],
       isApproved: false,
       emailVerified: false,
@@ -889,7 +903,7 @@ export default function App() {
       assignedShiftType: 'Day',
     };
     setEmployees((prev) => [...prev, newEmp]);
-    syncEmployeeToDb(newEmp).catch(console.error);
+    syncEmployeeToDb(newEmp).catch((err) => reportSyncError('Failed to register employee', err));
     setSelectedEmployeeId(newEmp.id);
   };
 
@@ -1068,7 +1082,7 @@ export default function App() {
     const hoursWorked = calculateHoursWorked(clockIn, clockOut);
     const empRecord = employees.find((e) => e.id === employeeId);
     const newAttendance: Attendance = {
-      id: `att-${Date.now()}`,
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       companyId: empRecord?.companyId || authUser?.companyId,
       employeeId,
       date,
@@ -1089,7 +1103,10 @@ export default function App() {
       }
       return [...prev, newAttendance];
     });
-    syncAttendanceToDb(newAttendance).catch(console.error);
+    syncAttendanceToDb(newAttendance).catch((err) => {
+      setAttendances((prev) => prev.filter((a) => a.id !== newAttendance.id));
+      reportSyncError('Failed to save shift entry', err);
+    });
     syncAttendanceToApi(newAttendance).catch(() => {});
 
     // Clear activeCheckIn only if it conflicts with this newly logged shift
@@ -1223,7 +1240,7 @@ export default function App() {
     const shiftType = detectShiftType(clockIn, clockOutTime);
     const hoursWorked = calculateHoursWorked(clockIn, clockOutTime);
     const newAttendance: Attendance = {
-      id: `att-${Date.now()}`,
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       companyId: emp.companyId || authUser?.companyId,
       employeeId,
       date: checkInDate,
@@ -1245,7 +1262,10 @@ export default function App() {
       }
       return [...prev, newAttendance];
     });
-    syncAttendanceToDb(newAttendance).catch(console.error);
+    syncAttendanceToDb(newAttendance).catch((err) => {
+      setAttendances((prev) => prev.filter((a) => a.id !== newAttendance.id));
+      reportSyncError('Failed to save check-out shift', err);
+    });
     syncAttendanceToApi(newAttendance).catch(() => {});
 
     const nextAllowed = formatMinutesTo24h(parseTimeToMinutes(clockOutTime) + 1);
@@ -1301,27 +1321,25 @@ export default function App() {
 
     const shiftType = detectShiftType(clockIn, clockOut);
     const hoursWorked = calculateHoursWorked(clockIn, clockOut);
-    setAttendances((prev) => {
-      const updated = prev.map((att) =>
-        att.id === id
-          ? {
-              ...att,
-              date,
-              clockIn,
-              clockOut,
-              shiftType,
-              hoursWorked,
-              ...(breakTaken !== undefined
-                ? { breakTaken }
-                : emp?.breakMode === 'manual_checkbox' && att.breakTaken === undefined
-                ? { breakTaken: true }
-                : {}),
-            }
-          : att
-      );
-      const target = updated.find((a) => a.id === id);
-      if (target) syncAttendanceToDb(target).catch(console.error);
-      return updated;
+    const updatedRecord: Attendance = {
+      ...existing,
+      date,
+      clockIn,
+      clockOut,
+      shiftType,
+      hoursWorked,
+      ...(breakTaken !== undefined
+        ? { breakTaken }
+        : emp?.breakMode === 'manual_checkbox' && existing.breakTaken === undefined
+        ? { breakTaken: true }
+        : {}),
+    };
+    setAttendances((prev) =>
+      prev.map((att) => (att.id === id ? updatedRecord : att))
+    );
+    syncAttendanceToDb(updatedRecord).catch((err) => {
+      setAttendances((prev) => prev.map((att) => (att.id === id ? existing : att)));
+      reportSyncError('Failed to update shift entry', err);
     });
 
     return {
@@ -1332,11 +1350,13 @@ export default function App() {
 
   // 5b. Toggle Late Status
   const handleToggleLate = (id: string) => {
-    setAttendances((prev) => {
-      const updated = prev.map((att) => (att.id === id ? { ...att, isLate: !att.isLate } : att));
-      const target = updated.find((a) => a.id === id);
-      if (target) syncAttendanceToDb(target).catch(console.error);
-      return updated;
+    const existing = attendances.find((a) => a.id === id);
+    if (!existing) return;
+    const updatedRecord: Attendance = { ...existing, isLate: !existing.isLate };
+    setAttendances((prev) => prev.map((att) => (att.id === id ? updatedRecord : att)));
+    syncAttendanceToDb(updatedRecord).catch((err) => {
+      setAttendances((prev) => prev.map((att) => (att.id === id ? existing : att)));
+      reportSyncError('Failed to update late status', err);
     });
   };
 
@@ -1360,7 +1380,10 @@ export default function App() {
     }
 
     setAttendances((prev) => prev.filter((a) => a.id !== id));
-    deleteAttendanceFromDb(id).catch(console.error);
+    deleteAttendanceFromDb(id).catch((err) => {
+      setAttendances((prev) => [...prev, existing]);
+      reportSyncError('Failed to delete shift entry', err);
+    });
     return {
       success: true,
       message: `Attendance record for ${existing.date} deleted.`,
@@ -1373,18 +1396,21 @@ export default function App() {
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const empRecord = employees.find((e) => e.id === employeeId);
     const newRequest: AdvanceRequest = {
-      id: `adv-${Date.now()}`,
+      id: `adv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       companyId: empRecord?.companyId || authUser?.companyId,
       employeeId,
       amount,
       status: 'pending',
-      date: now.toISOString().split('T')[0],
+      date: getLocalTodayDateStr(),
       time: timeStr,
       createdAt: now.toISOString(),
       reason: reason?.trim() || undefined,
     };
     setAdvances((prev) => [newRequest, ...prev]);
-    syncAdvanceToDb(newRequest).catch(console.error);
+    syncAdvanceToDb(newRequest).catch((err) => {
+      setAdvances((prev) => prev.filter((a) => a.id !== newRequest.id));
+      reportSyncError('Failed to save advance request', err);
+    });
     syncAdvanceToApi(newRequest).catch(() => {});
   };
 
@@ -2487,6 +2513,22 @@ export default function App() {
 
       {/* Main Container Stage */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8" id="app-main-content">
+        {syncError && (
+          <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start justify-between gap-3 text-rose-800 text-xs font-semibold shadow-2xs">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{syncError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              className="p-1 rounded-lg hover:bg-rose-100 text-rose-500 cursor-pointer shrink-0"
+              title="Dismiss"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         <AnimatePresence mode="wait">
           {authUser.role === 'platform_admin' ? (
             <motion.div
